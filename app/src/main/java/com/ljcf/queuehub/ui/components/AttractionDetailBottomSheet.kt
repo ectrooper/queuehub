@@ -1,0 +1,2506 @@
+package com.ljcf.queuehub.ui.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.automirrored.rounded.TrendingDown
+import androidx.compose.material.icons.automirrored.rounded.TrendingFlat
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DirectionsTransit
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.SheetValue
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.rememberBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.ljcf.queuehub.data.AppLanguage
+import com.ljcf.queuehub.data.AttractionDetailBundle
+import com.ljcf.queuehub.data.AttractionDetailRepository
+import com.ljcf.queuehub.data.AttractionSpecs
+import com.ljcf.queuehub.data.AttractionTechnicalStats
+import com.ljcf.queuehub.data.AttractionTrainInfo
+import com.ljcf.queuehub.data.BestVisitSlot
+import com.ljcf.queuehub.data.CurrentStopNotice
+import com.ljcf.queuehub.data.HourlyForecastPoint
+import com.ljcf.queuehub.data.ParkFanAttractionStats
+import com.ljcf.queuehub.data.Reliability30dSummary
+import com.ljcf.queuehub.data.Ride
+import com.ljcf.queuehub.data.RideAvailabilityInterval
+import com.ljcf.queuehub.data.RideAvailabilityIssueType
+import com.ljcf.queuehub.data.RideAvailabilitySummary
+import com.ljcf.queuehub.data.RideDailySample
+import com.ljcf.queuehub.data.RideSampleStatus
+import com.ljcf.queuehub.data.RideStatus
+import com.ljcf.queuehub.data.RideWaitTrend
+import com.ljcf.queuehub.data.RopeDropAdvice
+import com.ljcf.queuehub.data.ThemePark
+import com.ljcf.queuehub.data.TranslationProvider
+import com.ljcf.queuehub.data.TypicalWaitsSummary
+import com.ljcf.queuehub.data.formatParkLocalDate
+import com.ljcf.queuehub.data.parseHHmmToMinutes
+import com.ljcf.queuehub.data.parseIsoToLocalDateTime
+import com.ljcf.queuehub.data.simplifyRideName
+import com.ljcf.queuehub.ui.theme.Outfit
+import kotlinx.coroutines.launch
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
+import java.text.SimpleDateFormat
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+private val SheetBgColor = Color(0xFF131524)
+private val CardBgColor = Color(0xFF1C1E30)
+private val CardSubtleBgColor = Color(0xFF23263B)
+private val CardBorderColor = Color.White.copy(alpha = 0.08f)
+private val GoldAccent = Color(0xFFFFD54F)
+private val CyanAccent = Color(0xFF4DD0E1)
+private val GreenOk = Color(0xFF66BB6A)
+private val AmberWarn = Color(0xFFFFCA68)
+private val RedDown = Color(0xFFEF5350)
+private val RedDownText = Color(0xFFFF8A80)
+private val SlateClosed = Color(0xFFB0BEC5)
+private val TextPrimary = Color.White
+private val TextSecondary = Color(0xFFD6DBEE)
+private val TextMuted = Color(0xFFB4BCD6)
+
+private const val WIKIMEDIA_USER_AGENT = "QueueHub/2.2 (Android; AttractionDetail)"
+
+private fun tr(key: String, lang: AppLanguage): String = TranslationProvider.translate(key, lang)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AttractionDetailBottomSheet(
+    onDismissRequest: () -> Unit,
+    park: ThemePark,
+    ride: Ride,
+    currentLang: AppLanguage,
+    onCreateAlert: (Ride) -> Unit,
+    onViewOnMap: (Ride) -> Unit,
+    initialBundle: AttractionDetailBundle? = null,
+) {
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
+    val screenHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val scope = rememberCoroutineScope()
+
+    var bundle by remember(park.id, ride.name, initialBundle) {
+        mutableStateOf(
+            initialBundle ?: AttractionDetailBundle(
+                parkTodayDate = formatParkLocalDate(park.timeZone),
+                isLoading = true,
+            )
+        )
+    }
+
+    LaunchedEffect(park.id, ride.name, ride.waitTime, ride.status, initialBundle) {
+        if (initialBundle != null) {
+            bundle = initialBundle
+            return@LaunchedEffect
+        }
+        bundle = bundle.copy(isLoading = true)
+        bundle = try {
+            AttractionDetailRepository.instance.loadAttractionDetail(park, ride)
+        } catch (_: Exception) {
+            bundle.copy(isLoading = false)
+        }
+    }
+
+    var overscrollOffset by remember { mutableFloatStateOf(0f) }
+    val animatedOverscroll by animateFloatAsState(
+        targetValue = overscrollOffset,
+        animationSpec = spring(stiffness = Spring.StiffnessLow),
+        label = "attractionOverscroll",
+    )
+
+    val nestedScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset {
+                if (available.y < 0f) {
+                    overscrollOffset = (overscrollOffset + available.y * 0.1f).coerceAtLeast(-56f)
+                    return Offset(0f, available.y)
+                }
+                if (available.y > 0f) {
+                    if (overscrollOffset < 0f) {
+                        overscrollOffset = (overscrollOffset + available.y).coerceAtMost(0f)
+                    }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                overscrollOffset = 0f
+                return if (available.y < 0f) available else Velocity.Zero
+            }
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
+        containerColor = Color.Transparent,
+        scrimColor = Color.Black.copy(alpha = 0.62f),
+        dragHandle = null,
+        properties = ModalBottomSheetProperties(
+            shouldDismissOnBackPress = true,
+            shouldDismissOnClickOutside = true,
+        ),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 14.dp),
+        ) {
+            AttractionDetailSheetContent(
+                park = park,
+                ride = ride,
+                bundle = bundle,
+                currentLang = currentLang,
+                onCreateAlert = { onCreateAlert(ride) },
+                onViewOnMap = { onViewOnMap(ride) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = screenHeight * 0.88f)
+                    .graphicsLayer { translationY = animatedOverscroll }
+                    .nestedScroll(nestedScrollConnection),
+            )
+
+            // Botón flotante circular de cerrar (X) idéntico a ParkStatisticsBottomSheet y el resto de tarjetas
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = (-16).dp, y = (-14).dp)
+                    .size(28.dp)
+                    .shadow(4.dp, CircleShape)
+                    .background(SheetBgColor, CircleShape)
+                    .border(1.5.dp, GoldAccent, CircleShape)
+                    .clickable {
+                        scope.launch {
+                            sheetState.hide()
+                            onDismissRequest()
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = tr("CERRAR", currentLang).ifBlank { "Cerrar" },
+                    tint = GoldAccent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AttractionDetailSheetContent(
+    park: ThemePark,
+    ride: Ride,
+    bundle: AttractionDetailBundle,
+    currentLang: AppLanguage,
+    onCreateAlert: () -> Unit,
+    onViewOnMap: () -> Unit,
+    modifier: Modifier = Modifier,
+    defaultSpecsExpanded: Boolean = false,
+) {
+    val scrollState = rememberScrollState()
+    val isPreview = LocalInspectionMode.current
+    val cleanTitle = remember(ride.name, park) { simplifyRideName(ride.name, park) }
+    val categoryInfo = remember(ride.name, park, bundle.specs?.category, currentLang, isPreview) {
+        resolveRideCategoryVisual(ride.name, park, bundle.specs?.category, currentLang, isPreview)
+    }
+
+    val imageUrl = bundle.specs?.imageUrl?.takeIf { it.isNotBlank() }
+    var imageLoadFailed by remember(imageUrl) { mutableStateOf(false) }
+    val showHeroImage = imageUrl != null && !imageLoadFailed
+
+    val localForecastPoints = remember(bundle.parkFanStats?.hourlyForecast, park.timeZone, bundle.parkTodayDate) {
+        mapForecastPointsToParkLocal(
+            points = bundle.parkFanStats?.hourlyForecast.orEmpty(),
+            parkTimeZoneId = park.timeZone,
+            todayDate = bundle.parkTodayDate,
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .background(SheetBgColor)
+            .verticalScroll(scrollState)
+            .padding(bottom = 24.dp),
+    ) {
+        // 1. Cabecera (Hero con foto libre o compacta degradada automática)
+        AttractionHeaderSection(
+            title = cleanTitle,
+            area = bundle.resolvedArea,
+            category = categoryInfo,
+            ride = ride,
+            trend = bundle.availability.trend,
+            stopNotice = bundle.availability.currentStopNotice,
+            imageUrl = if (showHeroImage) imageUrl else null,
+            currentLang = currentLang,
+            onImageError = { imageLoadFailed = true },
+        )
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // 2. Barra rápida de acciones (Crear alerta · Ver en mapa)
+            QuickActionsRow(
+                currentLang = currentLang,
+                onCreateAlert = onCreateAlert,
+                onViewOnMap = onViewOnMap,
+            )
+
+            if (bundle.isLoading) {
+                LoadingIndicatorCard(currentLang = currentLang)
+            }
+
+            // 3. Ficha técnica unificada (presentación + métricas clave + expansor "Ver más datos")
+            val specs = bundle.specs
+            if (specs != null && specs.hasTechnicalContent()) {
+                TechnicalSpecsCard(
+                    specs = specs,
+                    currentLang = currentLang,
+                    initialExpanded = defaultSpecsExpanded,
+                )
+            }
+
+            // 4. Evolución de hoy y Disponibilidad
+            val hasAvailabilityCard = bundle.availability.hasChartData() ||
+                localForecastPoints.isNotEmpty() ||
+                (bundle.parkFanStats?.reliability30d?.hasMeaningfulData() == true)
+            if (hasAvailabilityCard) {
+                AvailabilityAndChartCard(
+                    availability = bundle.availability,
+                    forecastPoints = localForecastPoints,
+                    reliability30d = bundle.parkFanStats?.reliability30d,
+                    currentLang = currentLang,
+                )
+            }
+
+            // 5. Cuándo subir hoy (park.fan)
+            val parkFanStats = bundle.parkFanStats
+            if (parkFanStats != null && parkFanStats.hasRecommendations()) {
+                WhenToRideCard(
+                    stats = parkFanStats,
+                    parkTimeZoneId = park.timeZone,
+                    currentLang = currentLang,
+                )
+            }
+
+            // 6. Estado vacío elegante (solo estado en vivo)
+            if (!bundle.isLoading && !bundle.hasAnyExtraContent) {
+                EmptyAttractionInfoCard(currentLang = currentLang)
+            }
+
+            // 7. Pie de atribución dinámico (solo fuentes efectivamente mostradas)
+            DynamicAttributionFooter(
+                bundle = bundle,
+                imageShown = showHeroImage,
+                currentLang = currentLang,
+            )
+        }
+    }
+}
+
+// =========================================================================
+// 1. CABECERA HERO / COMPACTA + ESTADO EN VIVO
+// =========================================================================
+
+private data class RideCategoryVisual(
+    val label: String,
+    val icon: ImageVector,
+    val accentColor: Color,
+    val gradientStart: Color,
+    val gradientEnd: Color,
+)
+
+private fun resolveRideCategoryVisual(
+    rideName: String,
+    park: ThemePark,
+    specCategory: String?,
+    lang: AppLanguage,
+    isPreview: Boolean = false,
+): RideCategoryVisual {
+    val cat = specCategory?.lowercase(Locale.ROOT)?.trim().orEmpty()
+    return when {
+        cat.contains("coaster") || isCoasterRide(rideName) -> RideCategoryVisual(
+            label = tr("RIDE_CAT_COASTER", lang),
+            icon = Icons.Rounded.Speed,
+            accentColor = GoldAccent,
+            gradientStart = Color(0xFF2B2446),
+            gradientEnd = Color(0xFF171A2F),
+        )
+        cat.contains("water") || isWaterRide(rideName, if (isPreview) null else park) -> RideCategoryVisual(
+            label = tr("RIDE_CAT_WATER", lang),
+            icon = Icons.Rounded.WaterDrop,
+            accentColor = CyanAccent,
+            gradientStart = Color(0xFF17354A),
+            gradientEnd = Color(0xFF151B30),
+        )
+        cat.contains("terror") || cat.contains("haunt") || isTerrorPassage(rideName, park) -> RideCategoryVisual(
+            label = tr("RIDE_CAT_TERROR", lang),
+            icon = Icons.Rounded.WarningAmber,
+            accentColor = Color(0xFFFF8A65),
+            gradientStart = Color(0xFF3A1D2B),
+            gradientEnd = Color(0xFF17182B),
+        )
+        cat.contains("dark") -> RideCategoryVisual(
+            label = tr("RIDE_CAT_DARK_RIDE", lang),
+            icon = Icons.Rounded.NightsStay,
+            accentColor = Color(0xFFB39DDB),
+            gradientStart = Color(0xFF271F44),
+            gradientEnd = Color(0xFF16182C),
+        )
+        cat.contains("thrill") || cat.contains("drop") || cat.contains("tower") -> RideCategoryVisual(
+            label = tr("RIDE_CAT_THRILL", lang),
+            icon = Icons.Rounded.Speed,
+            accentColor = Color(0xFFFFB74D),
+            gradientStart = Color(0xFF362439),
+            gradientEnd = Color(0xFF17192D),
+        )
+        else -> RideCategoryVisual(
+            label = tr("RIDE_CAT_FAMILY", lang),
+            icon = Icons.Rounded.Route,
+            accentColor = Color(0xFF81C784),
+            gradientStart = Color(0xFF1E2D3B),
+            gradientEnd = Color(0xFF16192C),
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AttractionHeaderSection(
+    title: String,
+    area: String?,
+    category: RideCategoryVisual,
+    ride: Ride,
+    trend: RideWaitTrend?,
+    stopNotice: CurrentStopNotice?,
+    imageUrl: String?,
+    currentLang: AppLanguage,
+    onImageError: () -> Unit,
+) {
+    val context = LocalContext.current
+    val hasHero = imageUrl != null
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (hasHero) {
+                        Modifier.height(206.dp)
+                    } else {
+                        Modifier
+                            .heightIn(min = 122.dp)
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(category.gradientStart, category.gradientEnd, SheetBgColor),
+                                )
+                            )
+                    }
+                ),
+        ) {
+            if (hasHero) {
+                // Fondo degradado visible mientras carga la foto
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(category.gradientStart, category.gradientEnd),
+                            )
+                        )
+                )
+                AsyncImage(
+                    model = remember(imageUrl) {
+                        ImageRequest.Builder(context)
+                            .data(imageUrl)
+                            .addHeader("User-Agent", WIKIMEDIA_USER_AGENT)
+                            .crossfade(true)
+                            .build()
+                    },
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    onError = { onImageError() },
+                    modifier = Modifier.fillMaxSize(),
+                )
+                // Scrim superior suave para drag handle y botón cerrar
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Black.copy(alpha = 0.52f), Color.Transparent),
+                            )
+                        )
+                )
+                // Scrim inferior suave fundido con el fondo del sheet (#131524)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.42f to SheetBgColor.copy(alpha = 0.30f),
+                                    0.78f to SheetBgColor.copy(alpha = 0.88f),
+                                    1.0f to SheetBgColor,
+                                )
+                            )
+                        )
+                )
+            } else {
+                // Emblema decorativo discreto en la cabecera compacta sin foto
+                Icon(
+                    imageVector = category.icon,
+                    contentDescription = null,
+                    tint = category.accentColor.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 18.dp, top = 12.dp)
+                        .size(74.dp),
+                )
+            }
+
+            // Drag handle centrado
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 12.dp)
+                    .size(width = 32.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = if (hasHero) 0.55f else 0.2f)),
+            )
+
+            // Título + categoría + área + estado en vivo
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = if (hasHero) 24.dp else 28.dp,
+                        bottom = 12.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    HeaderTagChip(
+                        text = category.label,
+                        icon = category.icon,
+                        tint = category.accentColor,
+                    )
+                    if (!area.isNullOrBlank()) {
+                        HeaderTagChip(
+                            text = area,
+                            icon = null,
+                            tint = TextSecondary,
+                        )
+                    }
+                }
+
+                Text(
+                    text = title,
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 22.sp,
+                    lineHeight = 26.sp,
+                    color = TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                LiveStatusRow(
+                    ride = ride,
+                    trend = trend,
+                    currentLang = currentLang,
+                )
+            }
+        }
+
+        // Aviso honesto de "Parada/Cerrada desde..." cuando la atracción no opera
+        if (stopNotice != null) {
+            StopSinceNoticeBanner(
+                notice = stopNotice,
+                currentLang = currentLang,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+            )
+        } else {
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+    }
+}
+
+@Composable
+private fun HeaderTagChip(
+    text: String,
+    icon: ImageVector?,
+    tint: Color,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xCC1C1E30))
+            .border(1.dp, tint.copy(alpha = 0.28f), RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(12.dp),
+            )
+        }
+        Text(
+            text = text,
+            fontFamily = Outfit,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            color = TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LiveStatusRow(
+    ride: Ride,
+    trend: RideWaitTrend?,
+    currentLang: AppLanguage,
+) {
+    val (statusText, statusColor) = when {
+        ride.isOpen || ride.status == RideStatus.OPERATING -> {
+            val waitColor = when {
+                ride.waitTime <= 15 -> GreenOk
+                ride.waitTime <= 40 -> AmberWarn
+                else -> RedDown
+            }
+            val minSuffix = tr("NOTIF_MINUTES", currentLang).ifBlank { "min" }
+            "${ride.waitTime} $minSuffix" to waitColor
+        }
+        ride.status == RideStatus.DOWN -> tr("STATUS_DOWN", currentLang) to RedDown
+        ride.status == RideStatus.REFURBISHMENT -> tr("STATUS_REFURBISHMENT", currentLang) to AmberWarn
+        ride.status == RideStatus.CLOSED_TODAY -> tr("STATUS_CLOSED_TODAY", currentLang) to SlateClosed
+        ride.status == RideStatus.NOT_OPERATING -> tr("STATUS_NOT_OPERATING", currentLang) to SlateClosed
+        ride.status == RideStatus.NO_DATA -> tr("STATUS_NO_TIME", currentLang) to SlateClosed
+        else -> tr("CERRADO_LOWER", currentLang) to SlateClosed
+    }
+
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(statusColor.copy(alpha = 0.18f))
+                .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(50))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(statusColor),
+            )
+            Text(
+                text = statusText,
+                fontFamily = Outfit,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                color = TextPrimary,
+            )
+        }
+
+        if (trend != null && (ride.isOpen || ride.status == RideStatus.OPERATING)) {
+            val (trendIcon, trendLabel, trendColor) = when (trend) {
+                RideWaitTrend.UP -> Triple(
+                    Icons.AutoMirrored.Rounded.TrendingUp,
+                    tr("RIDE_DETAIL_TREND_UP", currentLang),
+                    AmberWarn,
+                )
+                RideWaitTrend.DOWN -> Triple(
+                    Icons.AutoMirrored.Rounded.TrendingDown,
+                    tr("RIDE_DETAIL_TREND_DOWN", currentLang),
+                    GreenOk,
+                )
+                RideWaitTrend.STABLE -> Triple(
+                    Icons.AutoMirrored.Rounded.TrendingFlat,
+                    tr("RIDE_DETAIL_TREND_STABLE", currentLang),
+                    TextSecondary,
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(CardSubtleBgColor)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(
+                    imageVector = trendIcon,
+                    contentDescription = null,
+                    tint = trendColor,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = trendLabel,
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StopSinceNoticeBanner(
+    notice: CurrentStopNotice,
+    currentLang: AppLanguage,
+    modifier: Modifier = Modifier,
+) {
+    val accent = when (notice.status) {
+        RideSampleStatus.DOWN -> RedDown
+        RideSampleStatus.REFURBISHMENT -> AmberWarn
+        else -> SlateClosed
+    }
+    val icon = when (notice.status) {
+        RideSampleStatus.DOWN -> Icons.Rounded.WarningAmber
+        RideSampleStatus.REFURBISHMENT -> Icons.Rounded.Build
+        else -> Icons.Rounded.Schedule
+    }
+    val text = formatStopNoticeText(notice, currentLang)
+
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(accent.copy(alpha = 0.13f))
+            .border(1.dp, accent.copy(alpha = 0.34f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = text,
+            fontFamily = Outfit,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.5.sp,
+            lineHeight = 16.sp,
+            color = TextPrimary,
+        )
+    }
+}
+
+private fun formatStopNoticeText(notice: CurrentStopNotice, lang: AppLanguage): String {
+    val prefix = if (notice.isApproximate) "~" else ""
+    val timeText = notice.sinceTime?.let { "$prefix$it" }
+    val dateText = notice.sinceDate?.let { formatShortLocalizedDate(it, lang) }
+
+    val base = when {
+        notice.isUnobservedOrigin && dateText != null -> {
+            safeFormat(tr("RIDE_DETAIL_UNAVAILABLE_AT_LEAST_SINCE", lang), dateText)
+        }
+        notice.status == RideSampleStatus.REFURBISHMENT && dateText != null -> {
+            safeFormat(tr("RIDE_DETAIL_REFURB_SINCE_DATE", lang), dateText)
+        }
+        notice.status == RideSampleStatus.DOWN && notice.isMultiDay && timeText != null && dateText != null -> {
+            safeFormat(tr("RIDE_DETAIL_DOWN_SINCE_DATETIME", lang), timeText, dateText)
+        }
+        notice.status == RideSampleStatus.DOWN && timeText != null -> {
+            safeFormat(tr("RIDE_DETAIL_DOWN_SINCE_TIME", lang), timeText)
+        }
+        notice.isMultiDay && timeText != null && dateText != null -> {
+            safeFormat(tr("RIDE_DETAIL_CLOSED_SINCE_DATETIME", lang), timeText, dateText)
+        }
+        timeText != null -> {
+            safeFormat(tr("RIDE_DETAIL_CLOSED_SINCE_TIME", lang), timeText)
+        }
+        dateText != null -> {
+            safeFormat(tr("RIDE_DETAIL_UNAVAILABLE_AT_LEAST_SINCE", lang), dateText)
+        }
+        else -> tr("STATUS_DOWN", lang)
+    }
+
+    val elapsed = notice.elapsedMinutesToday
+    return if (!notice.isMultiDay && elapsed != null && elapsed > 0) {
+        "$base (${formatDurationShort(elapsed)})"
+    } else {
+        base
+    }
+}
+
+// =========================================================================
+// 2. ACCIONES RÁPIDAS (Crear alerta · Ver en mapa)
+// =========================================================================
+
+@Composable
+private fun QuickActionsRow(
+    currentLang: AppLanguage,
+    onCreateAlert: () -> Unit,
+    onViewOnMap: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Button(
+            onClick = onCreateAlert,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = GoldAccent,
+                contentColor = Color(0xFF131524),
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.NotificationsActive,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = tr("RIDE_DETAIL_CREATE_ALERT", currentLang),
+                fontFamily = Outfit,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        OutlinedButton(
+            onClick = onViewOnMap,
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = CardBgColor,
+                contentColor = TextPrimary,
+            ),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.LocationOn,
+                contentDescription = null,
+                tint = GoldAccent,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = tr("RIDE_DETAIL_VIEW_ON_MAP", currentLang),
+                fontFamily = Outfit,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LoadingIndicatorCard(currentLang: AppLanguage) {
+    DetailSectionCard {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            CircularProgressIndicator(
+                color = GoldAccent,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = tr("RIDE_DETAIL_LOADING", currentLang),
+                fontFamily = Outfit,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                color = TextSecondary,
+            )
+        }
+    }
+}
+
+// =========================================================================
+// 3. FICHA TÉCNICA UNIFICADA + EXPANSOR "VER MÁS DATOS"
+// =========================================================================
+
+private data class SpecMetricCell(
+    val label: String,
+    val value: String,
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TechnicalSpecsCard(
+    specs: AttractionSpecs,
+    currentLang: AppLanguage,
+    initialExpanded: Boolean = false,
+) {
+    var expanded by remember(specs.canonicalKey, initialExpanded) { mutableStateOf(initialExpanded) }
+
+    val metaLine = remember(specs.manufacturer, specs.model, specs.opened) {
+        listOfNotNull(
+            specs.manufacturer?.takeIf { it.isNotBlank() },
+            specs.model?.takeIf { it.isNotBlank() },
+            specs.opened?.takeIf { it.isNotBlank() }?.let { extractOpenedYearOrDate(it) },
+        ).joinToString(" · ")
+    }
+
+    val primaryMetrics = remember(specs, currentLang) {
+        buildList {
+            specs.stats.speedKmh?.let { add(SpecMetricCell(tr("SPEC_SPEED", currentLang), "${formatNumber(it)} km/h")) }
+            specs.stats.heightM?.let { add(SpecMetricCell(tr("SPEC_HEIGHT", currentLang), "${formatNumber(it)} m")) }
+            specs.stats.lengthM?.let { add(SpecMetricCell(tr("SPEC_LENGTH", currentLang), "${formatNumber(it)} m")) }
+            specs.stats.inversions?.let { add(SpecMetricCell(tr("SPEC_INVERSIONS", currentLang), it.toString())) }
+            specs.minHeightCm?.let { add(SpecMetricCell(tr("SPEC_MIN_HEIGHT", currentLang), "$it cm")) }
+            specs.stats.durationSec?.let { add(SpecMetricCell(tr("SPEC_DURATION", currentLang), formatRideDuration(it))) }
+        }
+    }
+
+    val secondaryMetrics = remember(specs, currentLang) {
+        buildList {
+            specs.stats.dropM?.let { add(SpecMetricCell(tr("SPEC_DROP", currentLang), "${formatNumber(it)} m")) }
+            specs.stats.maxAngleDeg?.let { add(SpecMetricCell(tr("SPEC_MAX_ANGLE", currentLang), "${formatNumber(it)}°")) }
+            specs.stats.gForce?.let { add(SpecMetricCell(tr("SPEC_G_FORCE", currentLang), "${formatNumber(it)} G")) }
+            specs.stats.capacityPerHour?.let { add(SpecMetricCell(tr("SPEC_CAPACITY", currentLang), "${formatIntGrouped(it)} /h")) }
+            specs.propulsion?.takeIf { it.isNotBlank() }?.let { add(SpecMetricCell(tr("SPEC_PROPULSION", currentLang), it)) }
+            specs.trackMaterial?.takeIf { it.isNotBlank() }?.let { add(SpecMetricCell(tr("SPEC_TRACK_MATERIAL", currentLang), it)) }
+            specs.restraints?.takeIf { it.isNotBlank() }?.let { add(SpecMetricCell(tr("SPEC_RESTRAINTS", currentLang), it)) }
+            specs.maxHeightCm?.let { add(SpecMetricCell(tr("SPEC_MAX_HEIGHT", currentLang), "$it cm")) }
+        }
+    }
+
+    val trainMetrics = remember(specs.trains, currentLang) {
+        val t = specs.trains ?: return@remember emptyList()
+        buildList {
+            t.count?.let { add(SpecMetricCell(tr("SPEC_TRAINS_COUNT", currentLang), it.toString())) }
+            t.carsPerTrain?.let { add(SpecMetricCell(tr("SPEC_CARS_PER_TRAIN", currentLang), it.toString())) }
+            t.ridersPerTrain?.let { add(SpecMetricCell(tr("SPEC_RIDERS_PER_TRAIN", currentLang), it.toString())) }
+            if (t.rowsPerCar != null && t.ridersPerRow != null) {
+                add(SpecMetricCell(tr("SPEC_TRAIN_LAYOUT", currentLang), "${t.rowsPerCar}×${t.ridersPerRow}"))
+            }
+            t.trainManufacturer?.takeIf { it.isNotBlank() }?.let {
+                add(SpecMetricCell(tr("SPEC_TRAIN_MANUFACTURER", currentLang), it))
+            }
+        }
+    }
+
+    DetailSectionCard {
+        SectionHeader(
+            icon = Icons.Rounded.Speed,
+            title = tr("RIDE_DETAIL_SPECS_TITLE", currentLang),
+            accent = GoldAccent,
+        )
+
+        if (metaLine.isNotBlank()) {
+            Text(
+                text = metaLine,
+                fontFamily = Outfit,
+                fontWeight = FontWeight.Medium,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = TextSecondary,
+            )
+        }
+
+        if (primaryMetrics.isNotEmpty()) {
+            SpecsMetricGrid(metrics = primaryMetrics)
+        }
+
+        if (specs.hasExpandableDetails()) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (secondaryMetrics.isNotEmpty()) {
+                        HorizontalDivider(color = CardBorderColor)
+                        SpecsMetricGrid(metrics = secondaryMetrics)
+                    }
+
+                    if (trainMetrics.isNotEmpty()) {
+                        HorizontalDivider(color = CardBorderColor)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DirectionsTransit,
+                                contentDescription = null,
+                                tint = GoldAccent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = tr("RIDE_DETAIL_TRAINS_TITLE", currentLang),
+                                fontFamily = Outfit,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = TextPrimary,
+                            )
+                        }
+                        SpecsMetricGrid(metrics = trainMetrics)
+                    }
+
+                    if (specs.elements.isNotEmpty()) {
+                        HorizontalDivider(color = CardBorderColor)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Route,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = tr("RIDE_DETAIL_ELEMENTS_TITLE", currentLang),
+                                fontFamily = Outfit,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                color = TextPrimary,
+                            )
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            specs.elements.forEachIndexed { idx, element ->
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(CardSubtleBgColor)
+                                        .border(1.dp, CardBorderColor, RoundedCornerShape(10.dp))
+                                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}",
+                                        fontFamily = Outfit,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = GoldAccent,
+                                    )
+                                    Text(
+                                        text = element,
+                                        fontFamily = Outfit,
+                                        fontWeight = FontWeight.Medium,
+                                        fontSize = 12.sp,
+                                        color = TextPrimary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CardSubtleBgColor.copy(alpha = 0.72f))
+                    .clickable { expanded = !expanded }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
+                Text(
+                    text = tr(
+                        if (expanded) "RIDE_DETAIL_SHOW_LESS" else "RIDE_DETAIL_SHOW_MORE",
+                        currentLang,
+                    ),
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    color = GoldAccent,
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = GoldAccent,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpecsMetricGrid(metrics: List<SpecMetricCell>) {
+    val rows = remember(metrics) { metrics.chunked(2) }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        rows.forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowItems.forEach { item ->
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CardSubtleBgColor)
+                            .padding(horizontal = 11.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = item.label,
+                            fontFamily = Outfit,
+                            fontWeight = FontWeight.Normal,
+                            fontSize = 11.sp,
+                            color = TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = item.value,
+                            fontFamily = Outfit,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                            color = TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (rowItems.size == 1) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 4. EVOLUCIÓN DE HOY Y DISPONIBILIDAD (KPIs + Gráfica Canvas + Incidencias)
+// =========================================================================
+
+private data class LocalForecastChartPoint(
+    val minutesOfDay: Int,
+    val labelHHmm: String,
+    val waitMinutes: Int,
+)
+
+private fun mapForecastPointsToParkLocal(
+    points: List<HourlyForecastPoint>,
+    parkTimeZoneId: String,
+    todayDate: String,
+): List<LocalForecastChartPoint> {
+    if (points.isEmpty()) return emptyList()
+    val parsed = points.mapNotNull { pt ->
+        val local = parseIsoToLocalDateTime(pt.predictedTimeUtc, parkTimeZoneId) ?: return@mapNotNull null
+        val mins = parseHHmmToMinutes(local.second) ?: return@mapNotNull null
+        Triple(local.first, mins, LocalForecastChartPoint(mins, local.second, pt.predictedWaitTime))
+    }
+    val filtered = if (todayDate.isNotBlank() && parsed.any { it.first == todayDate }) {
+        parsed.filter { it.first == todayDate }
+    } else {
+        parsed
+    }
+    return filtered.map { it.third }.sortedBy { it.minutesOfDay }.distinctBy { it.minutesOfDay }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AvailabilityAndChartCard(
+    availability: RideAvailabilitySummary,
+    forecastPoints: List<LocalForecastChartPoint>,
+    reliability30d: Reliability30dSummary?,
+    currentLang: AppLanguage,
+) {
+    val minSuffix = tr("NOTIF_MINUTES", currentLang).ifBlank { "min" }
+    val hasKpis = availability.minWaitToday != null ||
+        availability.avgWaitToday != null ||
+        availability.maxWaitToday != null ||
+        availability.availabilityPercentage != null
+
+    DetailSectionCard {
+        SectionHeader(
+            icon = Icons.AutoMirrored.Rounded.ShowChart,
+            title = tr("RIDE_DETAIL_AVAILABILITY_TITLE", currentLang),
+            accent = CyanAccent,
+        )
+
+        if (hasKpis) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                KpiMiniTile(
+                    label = tr("RIDE_DETAIL_MIN_TODAY", currentLang),
+                    value = availability.minWaitToday?.let { "$it $minSuffix" } ?: "—",
+                    subLabel = null,
+                    valueColor = GreenOk,
+                    modifier = Modifier.weight(1f),
+                )
+                KpiMiniTile(
+                    label = tr("RIDE_DETAIL_AVG_TODAY", currentLang),
+                    value = availability.avgWaitToday?.let { "$it $minSuffix" } ?: "—",
+                    subLabel = null,
+                    valueColor = GoldAccent,
+                    modifier = Modifier.weight(1f),
+                )
+                KpiMiniTile(
+                    label = tr("RIDE_DETAIL_MAX_TODAY", currentLang),
+                    value = availability.maxWaitToday?.let { "$it $minSuffix" } ?: "—",
+                    subLabel = availability.maxWaitTimeToday,
+                    valueColor = AmberWarn,
+                    modifier = Modifier.weight(1f),
+                )
+                val availPct = availability.availabilityPercentage
+                val availColor = when {
+                    availPct == null -> TextMuted
+                    availPct >= 90 -> GreenOk
+                    availPct >= 70 -> AmberWarn
+                    else -> RedDownText
+                }
+                KpiMiniTile(
+                    label = tr("RIDE_DETAIL_AVAILABILITY_PCT", currentLang),
+                    value = availPct?.let { "$it%" } ?: "—",
+                    subLabel = null,
+                    valueColor = availColor,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+
+        if (availability.hasChartData() || forecastPoints.isNotEmpty()) {
+            RideWaitEvolutionChart(
+                samples = availability.samples,
+                intervals = availability.intervals,
+                forecastPoints = forecastPoints,
+                currentLang = currentLang,
+            )
+
+            // Leyenda compacta
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (availability.samples.any { it.waitTime != null }) {
+                    ChartLegendDot(color = GoldAccent, label = tr("RIDE_DETAIL_LEGEND_REAL", currentLang))
+                }
+                if (forecastPoints.isNotEmpty()) {
+                    ChartLegendDot(color = CyanAccent, label = tr("RIDE_DETAIL_LEGEND_FORECAST", currentLang), dashed = true)
+                }
+                if (availability.intervals.any { it.type == RideAvailabilityIssueType.CONFIRMED_DOWN }) {
+                    ChartLegendDot(color = RedDown, label = tr("RIDE_DETAIL_LEGEND_DOWN", currentLang))
+                }
+                if (availability.intervals.any { it.type == RideAvailabilityIssueType.TEMP_CLOSURE }) {
+                    ChartLegendDot(color = AmberWarn, label = tr("RIDE_DETAIL_LEGEND_TEMP_CLOSED", currentLang))
+                }
+            }
+        }
+
+        // Resumen de incidencias de hoy
+        if (availability.intervals.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                availability.intervals.forEach { interval ->
+                    val isDown = interval.type == RideAvailabilityIssueType.CONFIRMED_DOWN
+                    val badgeColor = if (isDown) RedDown else AmberWarn
+                    val label = tr(
+                        if (isDown) "RIDE_DETAIL_INCIDENT_CONFIRMED" else "RIDE_DETAIL_INCIDENT_TEMP_CLOSURE",
+                        currentLang,
+                    )
+                    val range = if (interval.isOngoing) {
+                        "${interval.startTime} (${tr("RIDE_DETAIL_ONGOING", currentLang)})"
+                    } else {
+                        "${interval.startTime}–${interval.endTime}"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(badgeColor.copy(alpha = 0.14f))
+                            .border(1.dp, badgeColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(badgeColor),
+                        )
+                        Text(
+                            text = "$label · $range (~${formatDurationShort(interval.estimatedMinutes)})",
+                            fontFamily = Outfit,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.5.sp,
+                            color = TextPrimary,
+                        )
+                    }
+                }
+            }
+        } else if (availability.samples.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.CheckCircle,
+                    contentDescription = null,
+                    tint = GreenOk,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = tr("RIDE_DETAIL_NO_INCIDENTS_TODAY", currentLang),
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                )
+            }
+        }
+
+        // Fiabilidad 30 días (park.fan)
+        if (reliability30d != null && reliability30d.hasMeaningfulData()) {
+            HorizontalDivider(color = CardBorderColor)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Info,
+                    contentDescription = null,
+                    tint = TextMuted,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    text = safeFormat(tr("RIDE_DETAIL_RELIABILITY_30D", currentLang), reliability30d.totalDownCount),
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 12.sp,
+                    color = TextSecondary,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KpiMiniTile(
+    label: String,
+    value: String,
+    subLabel: String?,
+    valueColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(11.dp))
+            .background(CardSubtleBgColor)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = label,
+            fontFamily = Outfit,
+            fontWeight = FontWeight.Normal,
+            fontSize = 10.sp,
+            color = TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = value,
+            fontFamily = Outfit,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.5.sp,
+            color = valueColor,
+            maxLines = 1,
+        )
+        if (!subLabel.isNullOrBlank()) {
+            Text(
+                text = subLabel,
+                fontFamily = Outfit,
+                fontWeight = FontWeight.Normal,
+                fontSize = 10.sp,
+                color = TextSecondary,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChartLegendDot(
+    color: Color,
+    label: String,
+    dashed: Boolean = false,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (dashed) {
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Box(modifier = Modifier.size(width = 5.dp, height = 2.5.dp).background(color, CircleShape))
+                Box(modifier = Modifier.size(width = 5.dp, height = 2.5.dp).background(color, CircleShape))
+            }
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(color),
+            )
+        }
+        Text(
+            text = label,
+            fontFamily = Outfit,
+            fontWeight = FontWeight.Medium,
+            fontSize = 11.sp,
+            color = TextSecondary,
+        )
+    }
+}
+
+@Composable
+private fun RideWaitEvolutionChart(
+    samples: List<RideDailySample>,
+    intervals: List<RideAvailabilityInterval>,
+    forecastPoints: List<LocalForecastChartPoint>,
+    currentLang: AppLanguage,
+) {
+    val parsedSamples = remember(samples) {
+        samples.mapNotNull { s ->
+            val m = parseHHmmToMinutes(s.time) ?: return@mapNotNull null
+            m to s
+        }.sortedBy { it.first }
+    }
+    val parsedIntervals = remember(intervals) {
+        intervals.mapNotNull { iv ->
+            val start = parseHHmmToMinutes(iv.startTime) ?: return@mapNotNull null
+            val rawEnd = parseHHmmToMinutes(iv.endTime) ?: (start + iv.estimatedMinutes)
+            val end = if (rawEnd <= start) start + iv.estimatedMinutes.coerceAtLeast(15) else rawEnd
+            Triple(start, end, iv)
+        }
+    }
+
+    val allMinutes = remember(parsedSamples, parsedIntervals, forecastPoints) {
+        buildList {
+            parsedSamples.forEach { add(it.first) }
+            parsedIntervals.forEach { add(it.first); add(it.second) }
+            forecastPoints.forEach { add(it.minutesOfDay) }
+        }
+    }
+    if (allMinutes.isEmpty()) return
+
+    val minMinute = remember(allMinutes) {
+        val rawMin = allMinutes.min()
+        (rawMin / 60) * 60
+    }
+    val maxMinute = remember(allMinutes, minMinute) {
+        val rawMax = allMinutes.max()
+        val rounded = ((rawMax + 59) / 60) * 60
+        maxOf(rounded, minMinute + 120)
+    }
+    val maxWait = remember(parsedSamples, forecastPoints) {
+        val peakReal = parsedSamples.mapNotNull { it.second.waitTime }.maxOrNull() ?: 0
+        val peakFc = forecastPoints.maxOfOrNull { it.waitMinutes } ?: 0
+        val rawMax = maxOf(peakReal, peakFc, 25)
+        (ceil(rawMax / 15.0).toInt() * 15).coerceAtLeast(30)
+    }
+
+    var selectedMinute by remember(parsedSamples, forecastPoints) { mutableStateOf<Int?>(null) }
+
+    val selectedTooltipText = remember(selectedMinute, parsedSamples, forecastPoints, currentLang) {
+        val targetMin = selectedMinute ?: return@remember null
+        val nearSample = parsedSamples.minByOrNull { abs(it.first - targetMin) }?.takeIf { abs(it.first - targetMin) <= 35 }
+        val nearFc = forecastPoints.minByOrNull { abs(it.minutesOfDay - targetMin) }?.takeIf { abs(it.minutesOfDay - targetMin) <= 45 }
+        val minSuffix = tr("NOTIF_MINUTES", currentLang).ifBlank { "min" }
+        val timeLabel = nearSample?.second?.time ?: nearFc?.labelHHmm ?: formatMinutesToHHmm(targetMin)
+        val parts = buildList {
+            add(timeLabel)
+            nearSample?.second?.let { s ->
+                when (s.status) {
+                    RideSampleStatus.OPERATING -> s.waitTime?.let {
+                        add("${tr("RIDE_DETAIL_LEGEND_REAL", currentLang)} $it $minSuffix")
+                    }
+                    RideSampleStatus.DOWN -> add(tr("RIDE_DETAIL_LEGEND_DOWN", currentLang))
+                    RideSampleStatus.REFURBISHMENT -> add(tr("STATUS_REFURBISHMENT", currentLang))
+                    RideSampleStatus.CLOSED -> add(tr("CERRADO_LOWER", currentLang))
+                }
+            }
+            nearFc?.let { fc ->
+                add("${tr("RIDE_DETAIL_LEGEND_FORECAST", currentLang)} ~${fc.waitMinutes} $minSuffix")
+            }
+        }
+        parts.joinToString(" · ")
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (selectedTooltipText != null) {
+            Text(
+                text = selectedTooltipText,
+                fontFamily = Outfit,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.5.sp,
+                color = GoldAccent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(CardSubtleBgColor)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+            )
+        }
+
+        val spanMin = (maxMinute - minMinute).coerceAtLeast(60).toFloat()
+        val midWait = maxWait / 2
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(152.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(Color(0xFF151829))
+                .padding(start = 8.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // Etiquetas del eje Y (0, mitad, máx) dentro de su propia columna sin desbordar
+            Column(
+                modifier = Modifier
+                    .width(30.dp)
+                    .fillMaxSize(),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End,
+            ) {
+                Text(
+                    text = "${maxWait}m",
+                    fontFamily = Outfit,
+                    fontSize = 10.sp,
+                    color = TextMuted,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "${midWait}m",
+                    fontFamily = Outfit,
+                    fontSize = 10.sp,
+                    color = TextMuted,
+                    maxLines = 1,
+                )
+                Text(
+                    text = "0m",
+                    fontFamily = Outfit,
+                    fontSize = 10.sp,
+                    color = TextMuted,
+                    maxLines = 1,
+                )
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .pointerInput(minMinute, maxMinute) {
+                        detectTapGestures { offset ->
+                            val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                            selectedMinute = minMinute + (ratio * spanMin).roundToInt()
+                        }
+                    }
+                    .pointerInput(minMinute, maxMinute) {
+                        detectHorizontalDragGestures(
+                            onHorizontalDrag = { change, _ ->
+                                val ratio = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                selectedMinute = minMinute + (ratio * spanMin).roundToInt()
+                            },
+                        )
+                    },
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@Canvas
+
+                fun xFor(minute: Int): Float = ((minute - minMinute) / spanMin).coerceIn(0f, 1f) * w
+                fun yFor(wait: Int): Float = h - (wait.coerceIn(0, maxWait) / maxWait.toFloat()) * h
+
+                // 1. Líneas guía horizontales
+                listOf(0f, 0.5f, 1f).forEach { frac ->
+                    val y = h * frac
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.08f),
+                        start = Offset(0f, y),
+                        end = Offset(w, y),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                }
+
+                // 2. Bandas verticales de disponibilidad (Parada = rojo, Cierre temporal = ámbar)
+                parsedIntervals.forEach { (startMin, endMin, interval) ->
+                    val x1 = xFor(startMin)
+                    val x2 = maxOf(xFor(endMin), x1 + 6.dp.toPx()).coerceAtMost(w)
+                    val bandColor = if (interval.type == RideAvailabilityIssueType.CONFIRMED_DOWN) {
+                        RedDown
+                    } else {
+                        AmberWarn
+                    }
+                    drawRect(
+                        color = bandColor.copy(alpha = 0.22f),
+                        topLeft = Offset(x1, 0f),
+                        size = Size(x2 - x1, h),
+                    )
+                    drawRect(
+                        color = bandColor.copy(alpha = 0.85f),
+                        topLeft = Offset(x1, 0f),
+                        size = Size(x2 - x1, 3.dp.toPx()),
+                    )
+                }
+
+                // 3. Curva de previsión (discontinua cian)
+                if (forecastPoints.size >= 2) {
+                    val fcPath = Path()
+                    forecastPoints.forEachIndexed { idx, pt ->
+                        val x = xFor(pt.minutesOfDay)
+                        val y = yFor(pt.waitMinutes)
+                        if (idx == 0) fcPath.moveTo(x, y) else fcPath.lineTo(x, y)
+                    }
+                    drawPath(
+                        path = fcPath,
+                        color = CyanAccent.copy(alpha = 0.78f),
+                        style = Stroke(
+                            width = 2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
+                        ),
+                    )
+                }
+
+                // 4. Curva real (segmentada por bloques operativos, sin inventar datos sobre paradas)
+                val segments = mutableListOf<MutableList<Offset>>()
+                var currentSegment = mutableListOf<Offset>()
+                parsedSamples.forEach { (minute, sample) ->
+                    if (sample.status == RideSampleStatus.OPERATING && sample.waitTime != null) {
+                        currentSegment.add(Offset(xFor(minute), yFor(sample.waitTime)))
+                    } else if (currentSegment.isNotEmpty()) {
+                        segments.add(currentSegment)
+                        currentSegment = mutableListOf()
+                    }
+                }
+                if (currentSegment.isNotEmpty()) {
+                    segments.add(currentSegment)
+                }
+
+                segments.forEach { seg ->
+                    if (seg.size == 1) {
+                        drawCircle(
+                            color = GoldAccent,
+                            radius = 3.5.dp.toPx(),
+                            center = seg.first(),
+                        )
+                    } else {
+                        val linePath = Path().apply {
+                            moveTo(seg.first().x, seg.first().y)
+                            for (i in 1 until seg.size) {
+                                lineTo(seg[i].x, seg[i].y)
+                            }
+                        }
+                        val fillPath = Path().apply {
+                            addPath(linePath)
+                            lineTo(seg.last().x, h)
+                            lineTo(seg.first().x, h)
+                            close()
+                        }
+                        drawPath(
+                            path = fillPath,
+                            brush = Brush.verticalGradient(
+                                colors = listOf(GoldAccent.copy(alpha = 0.24f), Color.Transparent),
+                            ),
+                        )
+                        drawPath(
+                            path = linePath,
+                            color = GoldAccent,
+                            style = Stroke(
+                                width = 2.5.dp.toPx(),
+                                cap = StrokeCap.Round,
+                                join = StrokeJoin.Round,
+                            ),
+                        )
+                        seg.forEach { pt ->
+                            drawCircle(
+                                color = GoldAccent,
+                                radius = 2.5.dp.toPx(),
+                                center = pt,
+                            )
+                        }
+                    }
+                }
+
+                // 5. Línea de cursor seleccionado
+                selectedMinute?.let { sel ->
+                    val sx = xFor(sel)
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.45f),
+                        start = Offset(sx, 0f),
+                        end = Offset(sx, h),
+                        strokeWidth = 1.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f),
+                    )
+                }
+            }
+        }
+
+        // Etiquetas eje X (inicio, centro, fin)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 42.dp, end = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val midMinute = (minMinute + maxMinute) / 2
+            Text(
+                text = formatMinutesToHHmm(minMinute),
+                fontFamily = Outfit,
+                fontSize = 10.5.sp,
+                color = TextMuted,
+            )
+            Text(
+                text = formatMinutesToHHmm(midMinute),
+                fontFamily = Outfit,
+                fontSize = 10.5.sp,
+                color = TextMuted,
+            )
+            Text(
+                text = formatMinutesToHHmm(maxMinute),
+                fontFamily = Outfit,
+                fontSize = 10.5.sp,
+                color = TextMuted,
+            )
+        }
+    }
+}
+
+// =========================================================================
+// 5. CUÁNDO SUBIR HOY (park.fan)
+// =========================================================================
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WhenToRideCard(
+    stats: ParkFanAttractionStats,
+    parkTimeZoneId: String,
+    currentLang: AppLanguage,
+) {
+    val minSuffix = tr("NOTIF_MINUTES", currentLang).ifBlank { "min" }
+
+    DetailSectionCard {
+        SectionHeader(
+            icon = Icons.Rounded.AccessTime,
+            title = tr("RIDE_DETAIL_WHEN_TO_RIDE_TITLE", currentLang),
+            accent = GoldAccent,
+        )
+
+        // Mejores horas hoy
+        if (stats.bestVisitTimes.isNotEmpty()) {
+            Text(
+                text = tr("RIDE_DETAIL_BEST_TIMES", currentLang),
+                fontFamily = Outfit,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.sp,
+                color = TextMuted,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                stats.bestVisitTimes.take(4).forEach { slot ->
+                    val localTime = parseIsoToLocalDateTime(slot.timeUtc, parkTimeZoneId)?.second
+                        ?: slot.timeUtc.take(5)
+                    val isOptimal = slot.rating.equals("optimal", ignoreCase = true)
+                    val accent = if (isOptimal) GreenOk else CyanAccent
+                    val badge = tr(
+                        if (isOptimal) "RIDE_DETAIL_OPTIMAL" else "RIDE_DETAIL_GOOD",
+                        currentLang,
+                    )
+                    Column(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(accent.copy(alpha = 0.12f))
+                            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = localTime,
+                            fontFamily = Outfit,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            color = TextPrimary,
+                        )
+                        Text(
+                            text = "~${slot.predictedWaitTime} $minSuffix · $badge",
+                            fontFamily = Outfit,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 11.sp,
+                            color = accent,
+                        )
+                    }
+                }
+            }
+        }
+
+        // Consejos Rope Drop y Cierre
+        val ropeDrop = stats.ropeDrop
+        if (ropeDrop != null) {
+            if (ropeDrop.worth && (ropeDrop.savings ?: 0) > 0) {
+                AdviceBannerRow(
+                    icon = Icons.Rounded.WbSunny,
+                    accent = GoldAccent,
+                    text = safeFormat(tr("RIDE_DETAIL_ROPE_DROP_WORTH", currentLang), ropeDrop.savings ?: 0),
+                )
+            }
+            if (ropeDrop.endOfDayWorth && (ropeDrop.endOfDaySavings ?: 0) > 0) {
+                AdviceBannerRow(
+                    icon = Icons.Rounded.NightsStay,
+                    accent = CyanAccent,
+                    text = safeFormat(tr("RIDE_DETAIL_END_OF_DAY_WORTH", currentLang), ropeDrop.endOfDaySavings ?: 0),
+                )
+            }
+        }
+
+        // Esperas típicas (entre semana vs fin de semana vs pico anual)
+        val typical = stats.typicalWaits
+        if (typical != null && typical.hasAnyValue()) {
+            HorizontalDivider(color = CardBorderColor)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                typical.weekdayTypical?.let { wd ->
+                    KpiMiniTile(
+                        label = tr("RIDE_DETAIL_WEEKDAY_AVG", currentLang),
+                        value = "$wd $minSuffix",
+                        subLabel = null,
+                        valueColor = TextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                typical.weekendTypical?.let { we ->
+                    KpiMiniTile(
+                        label = tr("RIDE_DETAIL_WEEKEND_AVG", currentLang),
+                        value = "$we $minSuffix",
+                        subLabel = null,
+                        valueColor = AmberWarn,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                typical.peakValue?.let { pk ->
+                    KpiMiniTile(
+                        label = tr("RIDE_DETAIL_HISTORICAL_PEAK", currentLang),
+                        value = "$pk $minSuffix",
+                        subLabel = null,
+                        valueColor = RedDownText,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdviceBannerRow(
+    icon: ImageVector,
+    accent: Color,
+    text: String,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(11.dp))
+            .background(accent.copy(alpha = 0.11f))
+            .border(1.dp, accent.copy(alpha = 0.28f), RoundedCornerShape(11.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = accent,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = text,
+            fontFamily = Outfit,
+            fontWeight = FontWeight.Medium,
+            fontSize = 12.5.sp,
+            color = TextPrimary,
+        )
+    }
+}
+
+// =========================================================================
+// 6. ESTADO VACÍO Y PIE DE ATRIBUCIÓN DINÁMICO
+// =========================================================================
+
+@Composable
+private fun EmptyAttractionInfoCard(currentLang: AppLanguage) {
+    DetailSectionCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Info,
+                contentDescription = null,
+                tint = TextMuted,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                text = tr("RIDE_DETAIL_EMPTY_INFO", currentLang),
+                fontFamily = Outfit,
+                fontWeight = FontWeight.Normal,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = TextSecondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DynamicAttributionFooter(
+    bundle: AttractionDetailBundle,
+    imageShown: Boolean,
+    currentLang: AppLanguage,
+) {
+    val sources = remember(bundle, imageShown) {
+        buildList<Pair<String, String?>> {
+            if (bundle.specs?.hasTechnicalContent() == true) {
+                val label = bundle.specsAttribution?.takeIf { it.isNotBlank() } ?: "Coasterpedia (CC BY-SA 4.0)"
+                add(label to "https://coasterpedia.net")
+            }
+            if (imageShown) {
+                val label = bundle.specs?.imageAttribution?.takeIf { it.isNotBlank() } ?: "Wikimedia Commons"
+                add(label to "https://commons.wikimedia.org")
+            }
+            val pf = bundle.parkFanStats
+            if (pf != null && (pf.hourlyForecast.isNotEmpty() || pf.hasRecommendations() || pf.reliability30d?.hasMeaningfulData() == true)) {
+                add("Park.fan" to "https://park.fan")
+            }
+        }.distinctBy { it.first }
+    }
+    if (sources.isEmpty()) return
+
+    val prefix = tr("RIDE_DETAIL_ATTRIBUTION_PREFIX", currentLang)
+    val linkStyles = remember {
+        TextLinkStyles(
+            style = SpanStyle(
+                color = CyanAccent,
+                textDecoration = TextDecoration.Underline,
+            ),
+            pressedStyle = SpanStyle(
+                color = TextPrimary,
+                textDecoration = TextDecoration.Underline,
+            ),
+        )
+    }
+
+    val annotatedText = remember(prefix, sources, linkStyles) {
+        buildAnnotatedString {
+            append(prefix)
+            append(" ")
+            sources.forEachIndexed { index, (label, url) ->
+                if (index > 0) append(" · ")
+                if (url != null) {
+                    withLink(LinkAnnotation.Url(url = url, styles = linkStyles)) {
+                        append(label)
+                    }
+                } else {
+                    append(label)
+                }
+            }
+        }
+    }
+
+    Text(
+        text = annotatedText,
+        fontFamily = Outfit,
+        fontWeight = FontWeight.Normal,
+        fontSize = 11.sp,
+        lineHeight = 15.sp,
+        color = TextMuted,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    )
+}
+
+// =========================================================================
+// COMPONENTES BASE Y FORMATEADORES
+// =========================================================================
+
+@Composable
+private fun DetailSectionCard(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(CardBgColor)
+            .border(1.dp, CardBorderColor, RoundedCornerShape(18.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun SectionHeader(
+    icon: ImageVector,
+    title: String,
+    accent: Color,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(accent.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+        Text(
+            text = title,
+            fontFamily = Outfit,
+            fontWeight = FontWeight.Bold,
+            fontSize = 15.sp,
+            color = TextPrimary,
+        )
+    }
+}
+
+private fun formatNumber(value: Double): String {
+    return if (value % 1.0 == 0.0) {
+        formatIntGrouped(value.toInt())
+    } else {
+        DecimalFormat("#,##0.#", DecimalFormatSymbols.getInstance(Locale.getDefault())).format(value)
+    }
+}
+
+private fun formatIntGrouped(value: Int): String {
+    return DecimalFormat("#,###", DecimalFormatSymbols.getInstance(Locale.getDefault())).format(value)
+}
+
+private fun formatRideDuration(seconds: Int): String {
+    if (seconds < 60) return "$seconds s"
+    val mins = seconds / 60
+    val rem = seconds % 60
+    return if (rem == 0) "$mins min" else "$mins:${rem.toString().padStart(2, '0')} min"
+}
+
+private fun formatDurationShort(minutes: Int): String {
+    val safe = minutes.coerceAtLeast(1)
+    if (safe < 60) return "$safe min"
+    val h = safe / 60
+    val m = safe % 60
+    return if (m == 0) "${h}h" else "${h}h ${m}m"
+}
+
+private fun formatMinutesToHHmm(totalMinutes: Int): String {
+    val clamped = totalMinutes.coerceIn(0, 23 * 60 + 59)
+    val h = clamped / 60
+    val m = clamped % 60
+    return "${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}"
+}
+
+private fun extractOpenedYearOrDate(raw: String): String {
+    val trimmed = raw.trim()
+    val yearMatch = Regex("\\b(19|20)\\d{2}\\b").find(trimmed)
+    return yearMatch?.value ?: trimmed
+}
+
+private fun formatShortLocalizedDate(isoDate: String, lang: AppLanguage): String {
+    return try {
+        val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val parsed = parser.parse(isoDate) ?: return isoDate
+        val locale = Locale.forLanguageTag(lang.code)
+        SimpleDateFormat("d MMM", locale).format(parsed)
+    } catch (_: Exception) {
+        isoDate
+    }
+}
+
+private fun safeFormat(template: String, vararg args: Any): String {
+    return try {
+        String.format(Locale.getDefault(), template, *args)
+    } catch (_: Exception) {
+        template
+    }
+}
+
+// =========================================================================
+// PREVIEWS DE VERIFICACIÓN VISUAL (4 ESCENARIOS CLAVE)
+// =========================================================================
+
+@Preview(name = "1. Ficha Completa + Gráfica + Recomendaciones", widthDp = 390, heightDp = 1280)
+@Composable
+private fun PreviewAttractionDetailFull() {
+    val ride = Ride(
+        id = 101,
+        name = "Batman Gotham City Escape",
+        isOpen = true,
+        waitTime = 45,
+        status = RideStatus.OPERATING,
+    )
+    val bundle = AttractionDetailBundle(
+        specs = AttractionSpecs(
+            canonicalKey = "batman gotham city escape",
+            name = "Batman Gotham City Escape",
+            category = "Roller Coaster",
+            area = "DC Super Heroes World",
+            opened = "2023-05-13",
+            manufacturer = "Intamin",
+            model = "LSM Launch Coaster",
+            propulsion = "LSM (3 lanzamientos)",
+            trackMaterial = "Acero",
+            restraints = "Barra de regazo",
+            minHeightCm = 130,
+            maxHeightCm = 195,
+            stats = AttractionTechnicalStats(
+                speedKmh = 104.0,
+                heightM = 45.0,
+                dropM = 44.0,
+                lengthM = 1010.0,
+                inversions = 4,
+                maxAngleDeg = 98.0,
+                gForce = 4.5,
+                durationSec = 111,
+                capacityPerHour = 1200,
+            ),
+            trains = AttractionTrainInfo(
+                count = 3,
+                carsPerTrain = 3,
+                rowsPerCar = 2,
+                ridersPerRow = 2,
+                ridersPerTrain = 12,
+                trainManufacturer = "Intamin",
+            ),
+            elements = listOf("LSM Launch", "Top Hat", "Zero-G Stall", "Corkscrew", "Airtime Hill"),
+        ),
+        specsAttribution = "Coasterpedia (CC BY-SA 4.0)",
+        parkFanStats = ParkFanAttractionStats(
+            canonicalKey = "batman gotham city escape",
+            slug = "batman-gotham-city-escape",
+            name = "Batman Gotham City Escape",
+            land = "DC Super Heroes World",
+            hourlyForecast = listOf(
+                HourlyForecastPoint("2026-12-24T11:00:00Z", 25),
+                HourlyForecastPoint("2026-12-24T12:00:00Z", 40),
+                HourlyForecastPoint("2026-12-24T13:00:00Z", 55),
+                HourlyForecastPoint("2026-12-24T14:00:00Z", 50),
+                HourlyForecastPoint("2026-12-24T15:00:00Z", 45),
+                HourlyForecastPoint("2026-12-24T16:00:00Z", 35),
+                HourlyForecastPoint("2026-12-24T17:00:00Z", 20),
+            ),
+            bestVisitTimes = listOf(
+                BestVisitSlot("2026-12-24T11:00:00Z", 25, "optimal"),
+                BestVisitSlot("2026-12-24T17:00:00Z", 20, "optimal"),
+                BestVisitSlot("2026-12-24T16:00:00Z", 35, "good"),
+            ),
+            ropeDrop = RopeDropAdvice(
+                worth = true,
+                savings = 30,
+                endOfDayWorth = true,
+                endOfDaySavings = 25,
+            ),
+            typicalWaits = TypicalWaitsSummary(
+                weekdayTypical = 30,
+                weekendTypical = 60,
+                peakValue = 120,
+            ),
+            reliability30d = Reliability30dSummary(
+                daysTracked = 28,
+                operatingDays = 27,
+                totalDownCount = 4,
+            ),
+        ),
+        availability = RideAvailabilitySummary(
+            samples = listOf(
+                RideDailySample("12:00", 20, RideSampleStatus.OPERATING),
+                RideDailySample("12:30", 35, RideSampleStatus.OPERATING),
+                RideDailySample("13:00", 50, RideSampleStatus.OPERATING),
+                RideDailySample("13:30", null, RideSampleStatus.DOWN),
+                RideDailySample("14:00", 60, RideSampleStatus.OPERATING),
+                RideDailySample("14:30", 55, RideSampleStatus.OPERATING),
+                RideDailySample("15:00", 45, RideSampleStatus.OPERATING),
+            ),
+            minWaitToday = 20,
+            avgWaitToday = 44,
+            maxWaitToday = 60,
+            maxWaitTimeToday = "14:00",
+            availabilityPercentage = 86,
+            confirmedDownMinutes = 30,
+            interruptionCount = 1,
+            intervals = listOf(
+                RideAvailabilityInterval(
+                    startTime = "13:30",
+                    endTime = "14:00",
+                    estimatedMinutes = 30,
+                    type = RideAvailabilityIssueType.CONFIRMED_DOWN,
+                )
+            ),
+            trend = RideWaitTrend.DOWN,
+        ),
+        parkTodayDate = "2026-12-24",
+    )
+
+    MaterialTheme(colorScheme = darkColorScheme()) {
+        Surface(color = Color.Transparent) {
+            AttractionDetailSheetContent(
+                park = ThemePark.WARNER,
+                ride = ride,
+                bundle = bundle,
+                currentLang = AppLanguage.ES,
+                onCreateAlert = {},
+                onViewOnMap = {},
+                defaultSpecsExpanded = false,
+            )
+        }
+    }
+}
+
+@Preview(name = "2. Ficha Técnica Expandida (Trenes y Elementos)", widthDp = 390, heightDp = 1040)
+@Composable
+private fun PreviewAttractionDetailSpecsOnly() {
+    val ride = Ride(
+        id = 102,
+        name = "Superman: La Atracción de Acero",
+        isOpen = true,
+        waitTime = 15,
+        status = RideStatus.OPERATING,
+    )
+    val bundle = AttractionDetailBundle(
+        specs = AttractionSpecs(
+            canonicalKey = "superman la atraccion de acero",
+            name = "Superman: La Atracción de Acero",
+            category = "Roller Coaster",
+            area = "DC Super Heroes World",
+            opened = "2002",
+            manufacturer = "Bolliger & Mabillard",
+            model = "Floorless Coaster",
+            propulsion = "Cadena",
+            trackMaterial = "Acero",
+            restraints = "Arnés sobre hombros",
+            minHeightCm = 132,
+            stats = AttractionTechnicalStats(
+                speedKmh = 100.0,
+                heightM = 50.0,
+                dropM = 48.0,
+                lengthM = 1100.0,
+                inversions = 7,
+                durationSec = 130,
+                capacityPerHour = 1300,
+            ),
+            trains = AttractionTrainInfo(
+                count = 3,
+                carsPerTrain = 7,
+                rowsPerCar = 1,
+                ridersPerRow = 4,
+                ridersPerTrain = 28,
+                trainManufacturer = "Bolliger & Mabillard",
+            ),
+            elements = listOf("Vertical Loop", "Immelmann", "Zero-G Roll", "Cobra Roll", "Interlocking Corkscrews"),
+        ),
+        parkTodayDate = "2026-12-24",
+    )
+
+    MaterialTheme(colorScheme = darkColorScheme()) {
+        Surface(color = Color.Transparent) {
+            AttractionDetailSheetContent(
+                park = ThemePark.WARNER,
+                ride = ride,
+                bundle = bundle,
+                currentLang = AppLanguage.ES,
+                onCreateAlert = {},
+                onViewOnMap = {},
+                defaultSpecsExpanded = true,
+            )
+        }
+    }
+}
+
+@Preview(name = "3. Parada Multidía + Bandas de Disponibilidad", widthDp = 390, heightDp = 860)
+@Composable
+private fun PreviewAttractionDetailDownMultiDay() {
+    val ride = Ride(
+        id = 103,
+        name = "Stunt Fall",
+        isOpen = false,
+        waitTime = 0,
+        status = RideStatus.DOWN,
+    )
+    val bundle = AttractionDetailBundle(
+        specs = AttractionSpecs(
+            canonicalKey = "stunt fall",
+            name = "Stunt Fall",
+            category = "Roller Coaster",
+            area = "Movie World Studios",
+            opened = "2002",
+            manufacturer = "Vekoma",
+            model = "Giant Inverted Boomerang",
+            stats = AttractionTechnicalStats(
+                speedKmh = 105.6,
+                heightM = 58.4,
+                inversions = 3,
+            ),
+        ),
+        availability = RideAvailabilitySummary(
+            samples = listOf(
+                RideDailySample("12:00", null, RideSampleStatus.DOWN),
+                RideDailySample("12:30", null, RideSampleStatus.DOWN),
+                RideDailySample("13:00", null, RideSampleStatus.DOWN),
+            ),
+            availabilityPercentage = 0,
+            confirmedDownMinutes = 90,
+            interruptionCount = 1,
+            intervals = listOf(
+                RideAvailabilityInterval(
+                    startTime = "12:00",
+                    endTime = "13:30",
+                    estimatedMinutes = 90,
+                    type = RideAvailabilityIssueType.CONFIRMED_DOWN,
+                    isOngoing = true,
+                )
+            ),
+            currentStopNotice = CurrentStopNotice(
+                status = RideSampleStatus.DOWN,
+                sinceDate = "2026-12-20",
+                sinceTime = "18:12",
+                isMultiDay = true,
+                isApproximate = true,
+                isUnobservedOrigin = false,
+            ),
+        ),
+        parkTodayDate = "2026-12-24",
+    )
+
+    MaterialTheme(colorScheme = darkColorScheme()) {
+        Surface(color = Color.Transparent) {
+            AttractionDetailSheetContent(
+                park = ThemePark.WARNER,
+                ride = ride,
+                bundle = bundle,
+                currentLang = AppLanguage.ES,
+                onCreateAlert = {},
+                onViewOnMap = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "4. Mínimo (Solo Estado en Vivo)", widthDp = 390, heightDp = 340)
+@Composable
+private fun PreviewAttractionDetailMinimal() {
+    val ride = Ride(
+        id = 104,
+        name = "Tazas de Té de Scooby-Doo",
+        isOpen = true,
+        waitTime = 10,
+        status = RideStatus.OPERATING,
+    )
+    val bundle = AttractionDetailBundle(
+        parkTodayDate = "2026-12-24",
+        isLoading = false,
+    )
+
+    MaterialTheme(colorScheme = darkColorScheme()) {
+        Surface(color = Color.Transparent) {
+            AttractionDetailSheetContent(
+                park = ThemePark.WARNER,
+                ride = ride,
+                bundle = bundle,
+                currentLang = AppLanguage.ES,
+                onCreateAlert = {},
+                onViewOnMap = {},
+            )
+        }
+    }
+}

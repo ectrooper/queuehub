@@ -45,6 +45,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
@@ -66,6 +68,7 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.*
+import com.ljcf.queuehub.ui.components.AttractionDetailBottomSheet
 import com.ljcf.queuehub.ui.components.RollerCoasterLoader
 import com.ljcf.queuehub.ui.components.ParkStatisticsBottomSheet
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,8 +77,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -122,6 +129,7 @@ import androidx.core.content.pm.PackageInfoCompat
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.ContentScale
@@ -466,6 +474,8 @@ fun ImmersiveDashboardScreen(viewModel: WarnerViewModel) {
     var animatingLang by remember { mutableStateOf<AppLanguage?>(null) }
     var showParkSheet by remember { mutableStateOf(false) }
     var showStatisticsSheet by remember { mutableStateOf(false) }
+    var selectedRideForDetail by remember { mutableStateOf<Ride?>(null) }
+    var alertToEditFromDetail by remember { mutableStateOf<AlertEntity?>(null) }
     val coroutineScope = rememberCoroutineScope()
     var showWhatsNewDialog by remember { mutableStateOf(false) }
     val whatsNewScrollState = rememberScrollState()
@@ -881,6 +891,7 @@ fun ImmersiveDashboardScreen(viewModel: WarnerViewModel) {
                                     },
                                     onWeatherClick = { showWeatherDetails = true },
                                     onStatisticsClick = { showStatisticsSheet = true },
+                                    onRideDetailOpen = { ride -> selectedRideForDetail = ride },
                                     tempUnit = tempUnit,
                                     userLocation = userLocation,
                                     isInPark = isInPark,
@@ -1229,6 +1240,26 @@ fun ImmersiveDashboardScreen(viewModel: WarnerViewModel) {
                                     isHsnActive = isHsnActive,
                                     targetRideName = targetRideName,
                                     onTargetRideConsumed = { viewModel.setTargetRideName(null) },
+                                    onOpenRideDetail = { rideName ->
+                                        val successState = uiState as? WarnerUiState.Success
+                                        val rides = successState?.rides.orEmpty()
+                                        val targetKey = normalizeRideKey(rideName)
+                                        val targetSimple = simplifyRideName(rideName, selectedPark)
+                                        val resolved = rides.find { it.name.equals(rideName, ignoreCase = true) }
+                                            ?: rides.find { simplifyRideName(it.name, selectedPark).equals(targetSimple, ignoreCase = true) }
+                                            ?: rides.find { normalizeRideKey(it.name) == targetKey }
+                                            ?: run {
+                                                val poi = mapAttractions.find { it.name.equals(rideName, ignoreCase = true) }
+                                                Ride(
+                                                    id = poi?.id?.hashCode() ?: rideName.hashCode(),
+                                                    name = poi?.name ?: rideName,
+                                                    isOpen = poi?.status == RideStatus.OPERATING,
+                                                    waitTime = poi?.waitTime ?: 0,
+                                                    status = poi?.status ?: RideStatus.NO_DATA
+                                                )
+                                            }
+                                        selectedRideForDetail = resolved
+                                    },
                                 )
                             }
                         }
@@ -1430,6 +1461,62 @@ fun ImmersiveDashboardScreen(viewModel: WarnerViewModel) {
                 parkForecast = successState?.parkForecast,
                 crowdLevel = successState?.crowdLevel,
                 isParkOpen = successState?.isParkOpen ?: false,
+                currentLang = currentLang
+            )
+        }
+
+        val activeDetailRide = selectedRideForDetail
+        if (activeDetailRide != null) {
+            val latestRide = (uiState as? WarnerUiState.Success)?.rides
+                ?.find { it.name.equals(activeDetailRide.name, ignoreCase = true) }
+                ?: activeDetailRide
+            AttractionDetailBottomSheet(
+                onDismissRequest = { selectedRideForDetail = null },
+                park = selectedPark,
+                ride = latestRide,
+                currentLang = currentLang,
+                onCreateAlert = { ride ->
+                    val existing = activeParkAlerts.find { it.rideId == ride.id.toString() }
+                    val draft = existing ?: if (ride.isOpen || ride.status == RideStatus.OPERATING) {
+                        val defaultThreshold = (ride.waitTime - 10).coerceIn(5, 60)
+                        val snapped = ((defaultThreshold + 2) / 5 * 5).coerceIn(5, 60)
+                        AlertEntity(
+                            rideId = ride.id.toString(),
+                            rideName = ride.name,
+                            parkId = selectedPark.id,
+                            type = AlertType.WAIT_TIME,
+                            waitTimeThreshold = snapped
+                        )
+                    } else {
+                        AlertEntity(
+                            rideId = ride.id.toString(),
+                            rideName = ride.name,
+                            parkId = selectedPark.id,
+                            type = AlertType.OPENING,
+                            lastStateOpen = false
+                        )
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                    alertToEditFromDetail = draft
+                },
+                onViewOnMap = { ride ->
+                    selectedRideForDetail = null
+                    viewModel.setTargetRideName(ride.name)
+                    selectedInfoTab = "map"
+                }
+            )
+        }
+
+        if (alertToEditFromDetail != null) {
+            EditAlertDialog(
+                alert = alertToEditFromDetail,
+                onDismissRequest = { alertToEditFromDetail = null },
+                onDelete = { viewModel.deleteRideAlert(it.rideId) },
+                onSave = { viewModel.addRideAlert(it) },
                 currentLang = currentLang
             )
         }
@@ -1900,6 +1987,7 @@ fun InteractiveWidgetMockupCard(
     onNotificationsClick: () -> Unit,
     onStatisticsClick: () -> Unit = {},
     onWeatherClick: () -> Unit = {},
+    onRideDetailOpen: (Ride) -> Unit = {},
     tempUnit: String = "C",
     userLocation: GeoPoint? = null,
     isInPark: Boolean = false,
@@ -2729,6 +2817,10 @@ fun InteractiveWidgetMockupCard(
                             is RideRowItem.RideRow -> {
                                 val ride = rowItem.ride
                                 val emoji = park.getEmojiForRide(ride.name)
+                                val haptic = LocalHapticFeedback.current
+                                val holdProgress = remember(ride.name) { Animatable(0f) }
+                                val latestRide by rememberUpdatedState(ride)
+                                val latestOnRideDetailOpen by rememberUpdatedState(onRideDetailOpen)
                                 val animAlpha = remember(ride.name, lastUpdated) { Animatable(0f) }
                                 val animOffsetY = remember(ride.name, lastUpdated) { Animatable(30f) }
                                 LaunchedEffect(ride.name, lastUpdated) {
@@ -2738,7 +2830,62 @@ fun InteractiveWidgetMockupCard(
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth().graphicsLayer(alpha = animAlpha.value, translationY = animOffsetY.value)
-                                        .background(Color(0xFF1E2135), RoundedCornerShape(12.dp)).border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .drawBehind {
+                                            drawRect(color = Color(0xFF1E2135))
+                                            val p = holdProgress.value
+                                            if (p > 0f) {
+                                                drawRect(
+                                                    color = Color(0xFFFFD54F).copy(alpha = 0.25f),
+                                                    size = Size(size.width * p.coerceIn(0f, 1f), size.height)
+                                                )
+                                            }
+                                        }
+                                        .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
+                                        .pointerInput(ride.name) {
+                                            val touchSlop = viewConfiguration.touchSlop
+                                            awaitEachGesture {
+                                                val down = awaitFirstDown(requireUnconsumed = false)
+                                                val downPos = down.position
+                                                var triggered = false
+                                                val timerJob: Job = coroutineScope.launch {
+                                                    holdProgress.snapTo(0f)
+                                                    holdProgress.animateTo(
+                                                        targetValue = 1f,
+                                                        animationSpec = tween(
+                                                            durationMillis = 1000,
+                                                            easing = LinearEasing
+                                                        )
+                                                    )
+                                                    if (!triggered) {
+                                                        triggered = true
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        latestOnRideDetailOpen(latestRide)
+                                                        holdProgress.snapTo(0f)
+                                                    }
+                                                }
+                                                try {
+                                                    while (true) {
+                                                        val event = awaitPointerEvent()
+                                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                        if (triggered) {
+                                                            change.consume()
+                                                            if (!change.pressed) break
+                                                            continue
+                                                        }
+                                                        if (!change.pressed) break
+                                                        if ((change.position - downPos).getDistance() > touchSlop) break
+                                                    }
+                                                } finally {
+                                                    timerJob.cancel()
+                                                    if (!triggered) {
+                                                        coroutineScope.launch {
+                                                            holdProgress.animateTo(0f, animationSpec = tween(140))
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
                                         .padding(start = if (rowItem.distanceText != null) 6.dp else 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)
                                         .semantics(mergeDescendants = true) {
                                             val statusText = when (ride.status) {
@@ -2765,8 +2912,9 @@ fun InteractiveWidgetMockupCard(
                                                     true
                                                 },
                                                 CustomAccessibilityAction(
-                                                    label = "Ver gráfica de esperas"
+                                                    label = TranslationProvider.translate("RIDE_DETAIL_OPEN_ACTION", currentLang)
                                                 ) {
+                                                    latestOnRideDetailOpen(latestRide)
                                                     true
                                                 }
                                             )

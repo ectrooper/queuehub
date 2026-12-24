@@ -1,5 +1,6 @@
 package com.ljcf.queuehub.data
 
+import java.text.Normalizer
 import java.util.Locale
 
 /**
@@ -1010,6 +1011,39 @@ private fun normalizeCanadaWonderland(upper: String, cleanName: String): String 
         else -> cleanName
     }
 }
+
+private val COMBINING_DIACRITICS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
+private val BRACKET_TAG_REGEX = Regex("\\[.*?]")
+private val NON_ALPHANUMERIC_REGEX = Regex("[^a-z0-9]+")
+
+/**
+ * Clave canónica normalizada compartida entre Android y los scripts de Node.js
+ * (sin tildes, sin símbolos ™/®/©, sin puntuación y segura para claves de mapa en Firestore).
+ */
+fun normalizeRideKey(rawName: String): String {
+    if (rawName.isBlank()) return ""
+    val withoutTags = rawName.replace(BRACKET_TAG_REGEX, " ")
+    val decomposed = Normalizer.normalize(withoutTags, Normalizer.Form.NFD)
+    val ascii = decomposed.replace(COMBINING_DIACRITICS_REGEX, "")
+    return ascii
+        .lowercase(Locale.ROOT)
+        .replace(NON_ALPHANUMERIC_REGEX, " ")
+        .trim()
+}
+
+/**
+ * Devuelve una lista ordenada y sin duplicados de claves candidatas para emparejar una atracción
+ * entre ThemeParks.wiki, Coasterpedia, Wikidata y park.fan.
+ */
+fun buildRideMatchCandidates(rawName: String, park: ThemePark? = null): List<String> {
+    val candidates = LinkedHashSet<String>()
+    val rawKey = normalizeRideKey(rawName)
+    if (rawKey.isNotEmpty()) candidates.add(rawKey)
+    val simplifiedKey = normalizeRideKey(simplifyRideName(rawName, park))
+    if (simplifiedKey.isNotEmpty()) candidates.add(simplifiedKey)
+    return candidates.toList()
+}
+
 
 
 

@@ -195,7 +195,8 @@ data class Ride(
     @param:Json(name = "wait_time") val waitTime: Int,
     @param:Json(name = "last_updated") val lastUpdated: String? = null,
     @param:Json(name = "is_high_wait") val isHighWait: Boolean = false,
-    val status: RideStatus = if (isOpen) RideStatus.OPERATING else RideStatus.CLOSED
+    val status: RideStatus = if (isOpen) RideStatus.OPERATING else RideStatus.CLOSED,
+    val externalId: String? = null
 )
 
 enum class RideStatus {
@@ -303,7 +304,8 @@ fun ThemeParksWikiResponse.toQueueResponse(): QueueResponse {
                 waitTime = waitMins,
                 lastUpdated = liveItem.lastUpdated,
                 isHighWait = isHigh,
-                status = rideStatus
+                status = rideStatus,
+                externalId = liveItem.id
             )
         }
         .toList()
@@ -3472,7 +3474,8 @@ interface QueueTimesApi {
                                         waitTime = waitTime,
                                         isHighWait = waitTime >= 46,
                                         status = status,
-                                        lastUpdated = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+                                        lastUpdated = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
+                                        externalId = id
                                     )
                                 )
                             }

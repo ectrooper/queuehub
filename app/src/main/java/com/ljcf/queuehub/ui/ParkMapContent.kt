@@ -1,6 +1,13 @@
 package com.ljcf.queuehub.ui
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
+import android.view.HapticFeedbackConstants
+import android.view.ViewConfiguration
+import android.view.animation.LinearInterpolator
 import com.ljcf.queuehub.data.ParkElevationManager
 import android.graphics.*
 import android.graphics.drawable.Drawable
@@ -107,9 +114,11 @@ fun ParkMapContent(
     isHsnActive: Boolean = false,
     targetRideName: String? = null,
     onTargetRideConsumed: () -> Unit = {},
+    onOpenRideDetail: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val latestOnOpenRideDetail by rememberUpdatedState(onOpenRideDetail)
     var mapRotation by remember { mutableFloatStateOf(savedState?.orientation ?: 0f) }
     var zoomLevel by remember { mutableDoubleStateOf(savedState?.zoom ?: 17.8) }
     var activeFilters by remember { mutableStateOf(POIType.entries.toSet()) }
@@ -355,7 +364,8 @@ fun ParkMapContent(
                 mapView,
                 onRequestRoute,
                 onOpenCallback = { m -> selectedMarker = m },
-                onCloseCallback = { m -> if (selectedMarker == m) selectedMarker = null }
+                onCloseCallback = { m -> if (selectedMarker == m) selectedMarker = null },
+                onRideDetailLongPress = { poi -> latestOnOpenRideDetail(poi.name) }
             )
         }
     }
@@ -554,6 +564,7 @@ fun ParkMapContent(
                                 info.onRouteRequested = onRequestRoute
                                 info.onOpenCallback = { mark -> selectedMarker = mark }
                                 info.onCloseCallback = { mark -> if (selectedMarker == mark) selectedMarker = null }
+                                info.onRideDetailLongPress = { poi -> latestOnOpenRideDetail(poi.name) }
                                 m.infoWindow = info
                             }
                             m
@@ -570,6 +581,7 @@ fun ParkMapContent(
                         info.onRouteRequested = onRequestRoute
                         info.onOpenCallback = { mark -> selectedMarker = mark }
                         info.onCloseCallback = { mark -> if (selectedMarker == mark) selectedMarker = null }
+                        info.onRideDetailLongPress = { poi -> latestOnOpenRideDetail(poi.name) }
                         marker.infoWindow = info
                     }
                     
@@ -599,6 +611,7 @@ fun ParkMapContent(
                         
                         marker.position = GeoPoint(interpLat, interpLon)
                         marker.title = poi.name
+                        marker.relatedObject = poi
                         
                         // Snippet base inicial (se actualizará con distancia al pulsar)
                         marker.snippet = if (!poi.scheduleText.isNullOrEmpty()) {
@@ -1251,20 +1264,87 @@ private fun createQLogoBitmap(context: Context): Bitmap {
     return bitmap
 }
 
+private class BubbleHoldProgressDrawable(private val cornerRadiusPx: Float) : Drawable() {
+    var progress: Float = 0f
+        set(value) {
+            val clamped = value.coerceIn(0f, 1f)
+            if (field != clamped) {
+                field = clamped
+                invalidateSelf()
+            }
+        }
+
+    private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = "#45FFD54F".toColorInt()
+        style = Paint.Style.FILL
+    }
+    private val clipPath = Path()
+    private val boundsRect = RectF()
+
+    override fun draw(canvas: Canvas) {
+        if (progress <= 0f || bounds.isEmpty) return
+        boundsRect.set(bounds)
+        clipPath.reset()
+        clipPath.addRoundRect(boundsRect, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
+        val save = canvas.save()
+        canvas.clipPath(clipPath)
+        val fillRight = boundsRect.left + boundsRect.width() * progress
+        canvas.drawRect(boundsRect.left, boundsRect.top, fillRight, boundsRect.bottom, fillPaint)
+        canvas.restoreToCount(save)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        fillPaint.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        fillPaint.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}
+
 class RideInfoWindow(
     mapView: MapView,
     var onRouteRequested: ((Marker) -> Unit)? = null,
     var onOpenCallback: ((Marker) -> Unit)? = null,
-    var onCloseCallback: ((Marker) -> Unit)? = null
+    var onCloseCallback: ((Marker) -> Unit)? = null,
+    var onRideDetailLongPress: ((MapPOI) -> Unit)? = null
 ) : MarkerInfoWindow(R.layout.map_info_window, mapView) {
     
     // Referencia rápida al marcador que posee actualmente esta InfoWindow
     var currentMarkerOwner: Marker? = null
 
+    private var holdAnimator: ValueAnimator? = null
+    private var resetAnimator: ValueAnimator? = null
+    private var progressDrawable: BubbleHoldProgressDrawable? = null
+
+    private fun cancelHoldProgress(animateBack: Boolean) {
+        holdAnimator?.cancel()
+        holdAnimator = null
+        resetAnimator?.cancel()
+        resetAnimator = null
+        val drawable = progressDrawable ?: return
+        if (!animateBack || drawable.progress <= 0f) {
+            drawable.progress = 0f
+        } else {
+            resetAnimator = ValueAnimator.ofFloat(drawable.progress, 0f).apply {
+                duration = 140L
+                addUpdateListener { anim ->
+                    drawable.progress = anim.animatedValue as Float
+                }
+                start()
+            }
+        }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
     override fun onOpen(item: Any?) {
         val marker = item as? Marker ?: return
         currentMarkerOwner = marker
         onOpenCallback?.invoke(marker)
+        val bubbleContainer = mView.findViewById<View>(R.id.bubble_container)
         val title = mView.findViewById<TextView>(R.id.bubble_title)
         val snippet = mView.findViewById<TextView>(R.id.bubble_description)
 
@@ -1274,6 +1354,84 @@ class RideInfoWindow(
         } else {
             snippet?.text = marker.snippet
             snippet?.visibility = View.VISIBLE
+        }
+
+        cancelHoldProgress(animateBack = false)
+        val poi = marker.relatedObject as? MapPOI
+        val isDetailEligible = poi != null && (poi.type == POIType.ATTRACTION || poi.type == POIType.TERROR_PASSAGE)
+
+        if (bubbleContainer != null) {
+            if (isDetailEligible) {
+                val radiusPx = 14f * bubbleContainer.resources.displayMetrics.density
+                val drawable = progressDrawable ?: BubbleHoldProgressDrawable(radiusPx).also {
+                    progressDrawable = it
+                }
+                drawable.progress = 0f
+                bubbleContainer.foreground = drawable
+
+                val touchSlop = ViewConfiguration.get(bubbleContainer.context).scaledTouchSlop.toFloat()
+                var downX = 0f
+                var downY = 0f
+                var triggered = false
+
+                bubbleContainer.setOnTouchListener { v, event ->
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            downX = event.x
+                            downY = event.y
+                            triggered = false
+                            cancelHoldProgress(animateBack = false)
+                            v.parent?.requestDisallowInterceptTouchEvent(true)
+                            holdAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                                duration = 1000L
+                                interpolator = LinearInterpolator()
+                                addUpdateListener { anim ->
+                                    drawable.progress = anim.animatedValue as Float
+                                }
+                                addListener(object : AnimatorListenerAdapter() {
+                                    private var wasCancelled = false
+                                    override fun onAnimationCancel(animation: Animator) {
+                                        wasCancelled = true
+                                    }
+                                    override fun onAnimationEnd(animation: Animator) {
+                                        if (!wasCancelled && !triggered && isOpen) {
+                                            triggered = true
+                                            drawable.progress = 0f
+                                            v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                                            onRideDetailLongPress?.invoke(poi)
+                                        }
+                                    }
+                                })
+                                start()
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            if (!triggered) {
+                                val dx = event.x - downX
+                                val dy = event.y - downY
+                                if (dx * dx + dy * dy > touchSlop * touchSlop) {
+                                    v.parent?.requestDisallowInterceptTouchEvent(false)
+                                    cancelHoldProgress(animateBack = true)
+                                    return@setOnTouchListener false
+                                }
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            v.parent?.requestDisallowInterceptTouchEvent(false)
+                            if (!triggered) {
+                                cancelHoldProgress(animateBack = true)
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            } else {
+                bubbleContainer.foreground = null
+                bubbleContainer.setOnTouchListener(null)
+            }
         }
         
         mView.animate().cancel()
@@ -1296,6 +1454,7 @@ class RideInfoWindow(
     }
 
     override fun onClose() {
+        cancelHoldProgress(animateBack = false)
         super.onClose()
         mView.animate().cancel()
         currentMarkerOwner?.let { onCloseCallback?.invoke(it) }
@@ -1303,6 +1462,7 @@ class RideInfoWindow(
     }
 
     fun closeAnimated(onEnd: (() -> Unit)? = null) {
+        cancelHoldProgress(animateBack = false)
         if (!isOpen) {
             onEnd?.invoke()
             return
