@@ -1,0 +1,640 @@
+const admin = require('firebase-admin');
+
+// Argumentos CLI opcionales: --dry-run (sin escribir en Firestore) y --park=<id>
+const args = process.argv.slice(2);
+const DRY_RUN = args.includes('--dry-run');
+const PARK_FILTER = (() => {
+    const arg = args.find(a => a.startsWith('--park='));
+    return arg ? arg.split('=')[1].trim().toLowerCase() : null;
+})();
+
+let db = null;
+
+// 1. Configuración de Firebase usando la Service Account de GitHub Secrets
+if (!DRY_RUN) {
+    if (!process.env.FIREBASE_SERVICE_ACCOUNT) {
+        console.error('ERROR: No se ha encontrado la variable FIREBASE_SERVICE_ACCOUNT');
+        process.exit(1);
+    }
+
+    const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+
+    admin.initializeApp({
+        credential: admin.credential.cert(serviceAccount)
+    });
+
+    db = admin.firestore();
+} else {
+    console.log('[DRY-RUN] Modo simulación activado: no se escribirá en Firestore.');
+}
+
+// 2. Configuración de los 46 parques con sus entityIds y Husos Horarios
+const PARKS_DATA = [
+    { id: 'warner', entityId: '5adbd2f7-3694-4d23-aaec-4037a056573f', timeZone: 'Europe/Madrid' },
+    { id: 'portaventura', entityId: '32608bdc-b3fa-478e-a8c0-9dde197a4212', timeZone: 'Europe/Madrid' },
+    { id: 'pam', entityId: '1ea86991-e2c2-4771-8a32-c6e14c8298a9', timeZone: 'Europe/Madrid' },
+    { id: 'ferrariland', entityId: 'd06d91b8-7702-42c3-a8af-7d0161d471bf', timeZone: 'Europe/Madrid' },
+    { id: 'isla_magica', entityId: null, type: 'ISLA_MAGICA', timeZone: 'Europe/Madrid' },
+    { id: 'efteling', entityId: '30713cf6-69a9-47c9-a505-52bb965f01be', timeZone: 'Europe/Amsterdam' },
+    { id: 'phantasialand', entityId: 'abb67808-61e3-49ef-996c-1b97ed64fac6', timeZone: 'Europe/Berlin' },
+    { id: 'dlp', entityId: 'dae968d5-630d-4719-8b06-3d107e944401', timeZone: 'Europe/Paris' },
+    { id: 'daw', entityId: 'ca888437-ebb4-4d50-aed2-d227f7096968', timeZone: 'Europe/Paris' },
+    { id: 'europapark', entityId: '639738d3-9574-4f60-ab5b-4c392901320b', timeZone: 'Europe/Berlin' },
+    { id: 'parcasterix', entityId: '9e938687-fd99-46f3-986a-1878210378f8', timeZone: 'Europe/Paris' },
+    { id: 'walibi_ra', entityId: '28aee1df-1d05-4f53-bbf5-08f7aabff3a1', timeZone: 'Europe/Paris' },
+    { id: 'walibi_holland', entityId: '18635b3e-fa23-4284-89dd-9fcd0aaa9c9c', timeZone: 'Europe/Amsterdam' },
+    { id: 'walibibelgium', entityId: '21897ba2-cc63-460e-99b0-fcd4ca7c18ef', timeZone: 'Europe/Brussels' },
+    { id: 'gardaland', entityId: '043211c0-76f2-4456-89f8-4001be01018d', timeZone: 'Europe/Rome' },
+    { id: 'universal_hollywood', entityId: 'bc4005c5-8c7e-41d7-b349-cdddf1796427', timeZone: 'America/Los_Angeles' },
+    { id: 'silver_dollar_city', entityId: 'd21fac4f-1099-4461-849c-0f8e0d6e85a6', timeZone: 'America/Chicago' },
+    { id: 'dlc', entityId: '7340550b-c14d-4def-80bb-acdb51d49a66', timeZone: 'America/Los_Angeles' },
+    { id: 'dca', entityId: '832fcd51-ea19-4e77-85c7-75d5843b127c', timeZone: 'America/Los_Angeles' },
+    { id: 'dmk', entityId: '75ea578a-adc8-4116-a54d-dccb60765ef9', timeZone: 'America/New_York' },
+    { id: 'epcot', entityId: '47f90d2c-e191-4239-a466-5892ef59a88b', timeZone: 'America/New_York' },
+    { id: 'dhs', entityId: '288747d1-8b4f-4a64-867e-ea7c9b27bad8', timeZone: 'America/New_York' },
+    { id: 'movie_park_ger', entityId: 'bb26f3ad-3cad-4565-81b1-1ced1ed802c4', timeZone: 'Europe/Berlin' },
+    { id: 'plopsa_de', entityId: '3ad67aac-0b97-4961-8aa8-c3b8d2350873', timeZone: 'Europe/Berlin' },
+    { id: 'dak', entityId: '1c84a229-8862-4648-9c71-378ddd2c7693', timeZone: 'America/New_York' },
+    { id: 'epic_universe', entityId: '12dbb85b-265f-44e6-bccf-f1faa17211fc', timeZone: 'America/New_York' },
+    { id: 'usf', entityId: 'eb3f4560-2383-4a36-9152-6b3e5ed6bc57', timeZone: 'America/New_York' },
+    { id: 'islands_adventure', entityId: '267615cc-8943-4c2a-ae2c-5da728ca591f', timeZone: 'America/New_York' },
+    { id: 'seaworld_orl', entityId: '27d64dee-d85e-48dc-ad6d-8077445cd946', timeZone: 'America/New_York' },
+    { id: 'plopsa_belg', entityId: 'f0ea9b9c-1ccb-4860-bfe6-b5aea7e4db2b', timeZone: 'Europe/Brussels' },
+    { id: 'bg_tampa', entityId: 'fc40c99a-be0a-42f4-a483-1e939db275c2', timeZone: 'America/New_York' },
+    { id: 'dollywood', entityId: '7502308a-de08-41a3-b997-961f8275ab3c', timeZone: 'America/New_York' },
+    { id: 'mirabilandia', entityId: '8bd6937c-71da-4c56-b780-600de69ba874', timeZone: 'Europe/Rome' },
+    { id: 'bobbejaanland', entityId: 'b4c6ca41-1cf6-465b-9f65-aea736a308cb', timeZone: 'Europe/Brussels' },
+    { id: 'altontowers', entityId: '0d8ea921-37b1-4a9a-b8ef-5b45afea847b', timeZone: 'Europe/London' },
+    { id: 'thorpe', entityId: 'b08d9272-d070-4580-9fcd-375270b191a7', timeZone: 'Europe/London' },
+    { id: 'chessington', entityId: 'ae959d1f-9fcc-4aab-8063-71e641fa57f4', timeZone: 'Europe/London' },
+    { id: 'paultons', entityId: '6535c36f-ea51-4156-824e-f304b27fb1f6', timeZone: 'Europe/London' },
+    { id: 'blackpool', entityId: '3782a489-b9ca-428f-8bb5-4de4fc38d815', timeZone: 'Europe/London' },
+    { id: 'toverland', entityId: 'c11ad942-8f5d-4642-862c-30d8b7a414e3', timeZone: 'Europe/Amsterdam' },
+    { id: 'energylandia', entityId: 'd13baede-ab6d-419e-930a-ce7029a092e5', timeZone: 'Europe/Warsaw' },
+    { id: 'heide', entityId: '66e12a41-3a09-40cd-8f55-8d335d9d7d93', timeZone: 'Europe/Berlin' },
+    { id: 'hansa', entityId: '5f28a518-dfb4-4650-a642-2d88c8e30d8e', timeZone: 'Europe/Berlin' },
+    { id: 'bellewaerde', entityId: '164f3ee7-5fd7-47ac-addc-40b5e3e2b144', timeZone: 'Europe/Brussels' },
+    { id: 'liseberg', entityId: '93142d7e-024a-4877-9c72-f8e904a37c0c', timeZone: 'Europe/Stockholm' },
+    { id: 'canadaw', entityId: '66f5d97a-a530-40bf-a712-a6317c96b06d', timeZone: 'America/Toronto' }
+];
+
+// Reglas explícitas idénticas a RideFilterHelper.kt / ParkStatisticsBottomSheet.kt
+function isCoasterRide(rideName, parkId) {
+    const upper = rideName.toUpperCase();
+
+    return upper.includes('COASTER') || upper.includes('BATMAN') || upper.includes('SUPERMAN') ||
+           upper.includes('STUNT FALL') || upper.includes('ARKHAM') || upper.includes('TARANTULA') || upper.includes('TARÁNTULA') ||
+           upper.includes('ABISMO') || upper.includes('SHAMBHALA') || upper.includes('DRAGON KHAN') ||
+           upper.includes('STAMPIDA') || upper.includes('RED FORCE') || upper.includes('BARON 1898') ||
+           upper.includes('FLY') || upper.includes('TARON') || upper.includes('BLUE FIRE') ||
+           upper.includes('SILVER STAR') || upper.includes('TOUTATIS') || upper.includes('KONDAA') ||
+           upper.includes('KATUN') || upper.includes('BIP BIP') || upper.includes('CORRECAMINOS') ||
+           upper.includes('TOM & JERRY') || upper.includes('TOM Y JERRY') || upper.includes('JERRY') ||
+           upper.includes('TREN DE LA MINA') || upper.includes('VERTIGO') || upper.includes('VÉRTIGO') ||
+           upper.includes('VAGONETA') || upper.includes('STARDUST') || upper.includes('GLIDERS') ||
+           upper.includes('MINE-CART') || upper.includes('WEREWOLF') ||
+           upper.includes('WODAN') || upper.includes('EUROSAT') || upper.includes('EURO-MIR') ||
+           upper.includes('PEGASUS') || upper.includes('VOLTRON') || upper.includes('ALPENEXPRESS') ||
+           upper.includes('BOBBAHN') || upper.includes('MATTERHORN') || upper.includes('BIG THUNDER') ||
+           upper.includes('SPACE MOUNTAIN') || upper.includes('HYPERSPACE') || upper.includes('INDIANA JONES') ||
+           upper.includes('FLIGHT FORCE') || upper.includes('CRUSH') || upper.includes('VELOCICOASTER') ||
+           upper.includes('HULK') || upper.includes('HAGRID') || upper.includes('GRINGOTTS') ||
+           upper.includes('MUMMY') || upper.includes('ROCKIT') || upper.includes('DESAFÍO') || upper.includes('DESAFIO') ||
+           upper.includes('JAGUAR') || upper.includes('POTOSÍ') || upper.includes('POTOSI') ||
+           upper.includes('JORIS') || upper.includes('PYRO') || upper.includes('PYTHON') || upper.includes('VOGEL ROK') ||
+           upper.includes('MAX & MORITZ') || upper.includes('BLACK MAMBA') || upper.includes('COLORADO ADVENTURE') ||
+           upper.includes('WINJA') || upper.includes('RAIK') || upper.includes('CRAZY BATS') || upper.includes('SHEIKRA') ||
+           upper.includes('CHEETAH') || upper.includes('MONTU') || upper.includes('COBRA') || upper.includes('KUMBA') ||
+           upper.includes('IRON GWAZI') || upper.includes('TIGRIS') || upper.includes('PHOENIX') || upper.includes('LIGHTNING ROD') ||
+           upper.includes('WILD EAGLE') || upper.includes('MYSTERY MINE') || upper.includes('FIRECHASER') || upper.includes('TENNESSEE TORNADO') ||
+           upper.includes('ISUPERMAN') || upper.includes('HYPERION') || upper.includes('ZADRA') || upper.includes('MAYAN') ||
+           upper.includes('FORMULA') || upper.includes('ABYSS') || upper.includes('MOONSHINE') || upper.includes('DRAGON') ||
+           upper.includes('LEVIATHAN') || upper.includes('BEHEMOTH') || upper.includes('YUKON') || upper.includes('VORTEX') ||
+           upper.includes('FLIGHT DECK') || upper.includes('WONDER MOUNTAIN') || upper.includes('SNOOPY');
+}
+
+function isWaterRide(rideName) {
+    const upper = rideName.toUpperCase();
+    const isWater =
+        upper.includes('BRAVO') || upper.includes('CATARATAS') || upper.includes('RAPIDOS') ||
+        upper.includes('RÁPIDOS') || upper.includes('SPLASH') || upper.includes('RIVER') ||
+        upper.includes('FLUME') || upper.includes('IGUAZU') || upper.includes('IGUAZÚ') ||
+        upper.includes('YOGUI') || upper.includes('AGUA') || upper.includes('RAFT') ||
+        upper.includes('BARCOS') || upper.includes('CASCADAS') || upper.includes('CANOES') ||
+        upper.includes('CANOAS') || upper.includes('ANGKOR') || upper.includes('MAGIC FISH') ||
+        upper.includes('PECES') || upper.includes('FIORDOS') || upper.includes('ASERRADERO') ||
+        upper.includes('TUTUKI') || upper.includes('TRONCOS') || upper.includes('PIRANA') ||
+        upper.includes('PIRAÑA') || upper.includes('CHIAPAS') || upper.includes('POSEIDON') ||
+        upper.includes('ATLANTICA') || upper.includes('ATLANTIS') || upper.includes('VALHALLA') ||
+        upper.includes('KALI') || upper.includes('TIANA') || upper.includes('BAYOU') ||
+        upper.includes('GRIZZLY') || upper.includes('RIPSAW') || upper.includes('BILGE-RAT') ||
+        upper.includes('INFINITY FALLS') || upper.includes('ANACONDA') || upper.includes('ORINOCO') ||
+        upper.includes('DIVERTICAL') || upper.includes('AUTOSPLASH') || upper.includes('EL DORADO FALLS') ||
+        upper.includes('RARATONGA') || upper.includes('BLU RIVER') || upper.includes('WATER') ||
+        upper.includes('WASSERSPIELPLATZ') || upper.includes('PULSAR') || upper.includes('FLASH BACK') ||
+        upper.includes('RADJA') || upper.includes('WILDWASSER') || upper.includes('JUNGLE RAPIDS') ||
+        upper.includes('COLORADO BOAT') || upper.includes('FROZEN') || upper.includes('MEXICO') ||
+        upper.includes('VIKINGS') || upper.includes('SEAL FALLS') || upper.includes('RUGRATS') ||
+        upper.includes('ZORK') || upper.includes('AQUALANTIS') || upper.includes('DINO SPLASH') ||
+        upper.includes('JETSKI') || upper.includes('JET-SKI') || upper.includes('SUPERSPLASH') ||
+        upper.includes('WATERGEVECHT') || upper.includes('BLÜTENSPLASH') || upper.includes('FONTÄNEN') ||
+        upper.includes('FOUNTAIN') || upper.includes('MUDDY PUDDLES') || upper.includes('BUFFALO FALLS') ||
+        upper.includes('TIDAL WAVE') || upper.includes('STORM SURGE') || upper.includes('DEPTH CHARGE') ||
+        upper.includes('GRUFFALO') || upper.includes('TIGER ROCK') || upper.includes('BARREL BAIL') ||
+        upper.includes('RUMBA') || upper.includes('OXYGÉNARIUM') || upper.includes('OXYGENARIUM') ||
+        upper.includes('MENHIR') || upper.includes('HYDROLIX') || upper.includes('ROMUS') ||
+        upper.includes('RAPIDUS') || upper.includes('NIL') || upper.includes('TIKI') ||
+        upper.includes('BAMBOOZ') || upper.includes('COOL DOWN') || upper.includes('CRAZY RIVER') ||
+        upper.includes('CONGO') || upper.includes('STANLEY FALLS') || upper.includes('DAREDEVIL') ||
+        upper.includes('AQUA') || upper.includes('WATERFESTIJN') || upper.includes('MERLIN') ||
+        upper.includes('SPARKY') || upper.includes('DOLA') || upper.includes('NAUFRAGOS') ||
+        upper.includes('CAÑONES') || upper.includes('CAIMÁN') || upper.includes('CAIMAN') ||
+        upper.includes('FYRE') || upper.includes('DRILL') || upper.includes('ASTRONOMICAL');
+
+    const isAcmeExclusion = upper.includes('ACME') && !upper.includes('RÁPIDOS ACME') && !upper.includes('RAPIDOS ACME');
+    return isWater && !isAcmeExclusion;
+}
+
+function isTerrorPassage(rideName) {
+    const upper = rideName.toUpperCase();
+    const isKidTricked = upper.includes('TRUCO') || upper.includes('TRATO');
+    const isTerror = upper.includes('IT EXPERIENCE') || upper.includes('CRIME ALLEY') ||
+          upper.includes('LA MONJA') || (upper.includes('MONJA') && !upper.includes('MONJAS')) ||
+          upper.includes('WARREN') || upper.includes('EXPEDIENTES') ||
+          upper.includes('LLORONA') || upper.includes('HUNT CLUB') ||
+          upper.includes('SLASHER') || upper.includes('GHOST TOWN') ||
+          upper.includes('DIONESIUM') || upper.includes('CASERÓN') ||
+          upper.includes('CASERON') || upper.includes('ASYLUM');
+    return isTerror && !isKidTricked;
+}
+
+function calculateMedian(arr) {
+    if (arr.length === 0) return 0;
+    const sorted = [...arr].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 !== 0 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+function getParkLocalDateTime(timeZone) {
+    const now = new Date();
+    const isoParts = new Intl.DateTimeFormat('en-US', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+    }).formatToParts(now);
+
+    const year = isoParts.find(p => p.type === 'year').value;
+    const month = isoParts.find(p => p.type === 'month').value;
+    const day = isoParts.find(p => p.type === 'day').value;
+    const rawHour = isoParts.find(p => p.type === 'hour').value;
+    const hour = rawHour === '24' ? '00' : rawHour;
+    const minute = isoParts.find(p => p.type === 'minute').value;
+
+    const dateStr = `${year}-${month}-${day}`;
+    const timeStr = `${hour}:${minute}`;
+
+    return { dateStr, timeStr, nowIso: now.toISOString() };
+}
+
+/**
+ * Clave canónica idéntica a `RideNormalizer.kt#normalizeRideKey` (segura para claves de mapa en Firestore).
+ */
+function normalizeRideKey(rawName) {
+    if (!rawName || typeof rawName !== 'string') return '';
+    return rawName
+        .replace(/\[.*?\]/g, ' ')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .replace(/\s+/g, ' ');
+}
+
+/**
+ * Convierte estado de API a código compacto ('O', 'D', 'C', 'R').
+ */
+function mapStatusToCode(rawStatus) {
+    const s = String(rawStatus || '').trim().toUpperCase();
+    if (s === 'OPERATING' || s === 'OPEN') return 'O';
+    if (s === 'DOWN' || s === 'BROKEN' || s === 'TECHNICAL_STOP') return 'D';
+    if (s === 'REFURBISHMENT' || s === 'MAINTENANCE') return 'R';
+    return 'C';
+}
+
+async function isParkScheduleOpen(parkId, dateStr, timeStr) {
+    if (DRY_RUN || !db) return true;
+    try {
+        const docRef = db.collection('park_schedules').doc(parkId);
+        const snap = await docRef.get();
+        if (!snap.exists) return true;
+        const data = snap.data();
+        const days = data.days || [];
+        const todaySchedule = days.find(d => d.date === dateStr);
+        if (!todaySchedule) return true;
+        if (todaySchedule.type === 'CLOSED') return false;
+
+        if (todaySchedule.openingTime && todaySchedule.closingTime) {
+            const open = todaySchedule.openingTime.substring(0, 5);
+            const close = todaySchedule.closingTime.substring(0, 5);
+
+            if (close < open) {
+                if (timeStr >= open || timeStr <= close) return true;
+            } else {
+                if (timeStr >= open && timeStr <= close) return true;
+            }
+            return false;
+        }
+        return true;
+    } catch (_err) {
+        return true;
+    }
+}
+
+async function fetchLiveWaitTimes(park) {
+    let operatingRides = [];
+    let allRides = [];
+    let totalCount = 0;
+
+    if (park.type === 'ISLA_MAGICA') {
+        const res = await fetch('https://www.islamagica.es/wp-json/im/v1/attractions', {
+            headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+        });
+        if (!res.ok) return null;
+        const json = await res.json();
+        const attractions = Array.isArray(json) ? json : (json.attractions || []);
+        totalCount = attractions.length;
+
+        operatingRides = attractions
+            .filter(a => a.status === 'OPERATING' || a.tiempo_espera != null)
+            .map(a => ({
+                name: a.nombre || a.name || '',
+                waitTime: parseInt(a.tiempo_espera || a.waitTime || 0, 10)
+            }))
+            .filter(a => !isNaN(a.waitTime) && a.waitTime >= 0);
+
+        allRides = attractions
+            .map(a => {
+                const name = String(a.nombre || a.name || '').trim();
+                const key = normalizeRideKey(name);
+                if (!key) return null;
+                const parsedWait = a.tiempo_espera != null
+                    ? parseInt(a.tiempo_espera, 10)
+                    : (a.waitTime != null ? parseInt(a.waitTime, 10) : null);
+                const hasWait = typeof parsedWait === 'number' && !isNaN(parsedWait) && parsedWait >= 0;
+                const statusCode = a.status
+                    ? mapStatusToCode(a.status)
+                    : (hasWait ? 'O' : 'C');
+                return {
+                    key,
+                    entityId: a.id != null ? String(a.id) : null,
+                    name,
+                    statusCode,
+                    waitTime: statusCode === 'O' && hasWait ? parsedWait : null,
+                    lastUpdated: a.lastUpdated || null
+                };
+            })
+            .filter(Boolean);
+    } else {
+        const url = `https://api.themeparks.wiki/v1/entity/${park.entityId}/live`;
+        const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+        if (!res.ok) return null;
+        const json = await res.json();
+        const liveData = json.liveData || [];
+        totalCount = liveData.length;
+
+        operatingRides = liveData
+            .filter(item => item.status === 'OPERATING')
+            .map(item => ({
+                name: item.name || '',
+                waitTime: item.queue?.STANDBY?.waitTime
+            }))
+            .filter(item => typeof item.waitTime === 'number' && item.waitTime >= 0);
+
+        allRides = liveData
+            .filter(item => !item.entityType || item.entityType === 'ATTRACTION')
+            .map(item => {
+                const name = String(item.name || '').trim();
+                const key = normalizeRideKey(name);
+                if (!key) return null;
+                const statusCode = mapStatusToCode(item.status);
+                const rawWait = item.queue?.STANDBY?.waitTime;
+                const waitTime = statusCode === 'O' && typeof rawWait === 'number' && rawWait >= 0
+                    ? Math.round(rawWait)
+                    : null;
+                return {
+                    key,
+                    entityId: item.id ? String(item.id) : null,
+                    name,
+                    statusCode,
+                    waitTime,
+                    lastUpdated: typeof item.lastUpdated === 'string' ? item.lastUpdated : null
+                };
+            })
+            .filter(Boolean);
+    }
+
+    if (operatingRides.length === 0) return null;
+
+    const waitTimes = operatingRides.map(item => item.waitTime);
+    const avgWait = Math.round(waitTimes.reduce((a, b) => a + b, 0) / waitTimes.length);
+    const minWait = Math.min(...waitTimes);
+    const maxWait = Math.max(...waitTimes);
+    const medianWait = calculateMedian(waitTimes);
+
+    const coasterRides = operatingRides.filter(item => isCoasterRide(item.name, park.id));
+    const waterRides = operatingRides.filter(item => isWaterRide(item.name, park.id));
+    const familyRides = operatingRides.filter(item => !isCoasterRide(item.name, park.id) && !isWaterRide(item.name, park.id) && !isTerrorPassage(item.name, park.id));
+
+    const coasterWaits = coasterRides.map(item => item.waitTime);
+    const familyWaits = familyRides.map(item => item.waitTime);
+    const waterWaits = waterRides.map(item => item.waitTime);
+
+    const coastersAvg = coasterWaits.length > 0 ? Math.round(coasterWaits.reduce((a, b) => a + b, 0) / coasterWaits.length) : null;
+    const familyAvg = familyWaits.length > 0 ? Math.round(familyWaits.reduce((a, b) => a + b, 0) / familyWaits.length) : null;
+    const waterAvg = waterWaits.length > 0 ? Math.round(waterWaits.reduce((a, b) => a + b, 0) / waterWaits.length) : null;
+
+    return {
+        avgWait,
+        minWait,
+        maxWait,
+        medianWait,
+        coastersAvg,
+        familyAvg,
+        waterAvg,
+        openRides: operatingRides.length,
+        totalRides: totalCount,
+        allRides
+    };
+}
+
+/**
+ * Capa 3: Actualiza en paralelo (de forma aislada) las 2 nuevas colecciones por atracción:
+ * 1) `park_rides_daily_history/{parkId}_{YYYY-MM-DD}`: muestras intradía compactas `{ t, w, s }`.
+ * 2) `park_rides_status_tracker/{parkId}`: estado vigente y fecha/hora de inicio para paradas multidía.
+ */
+async function updatePerRideHistoryAndTracker(park, dateStr, timeStr, nowIso, allRides) {
+    if (!Array.isArray(allRides) || allRides.length === 0) return;
+
+    // Deduplicar por clave canónica (priorizando operativa si hubiese duplicados en la API)
+    const uniqueByKey = new Map();
+    for (const ride of allRides) {
+        const existing = uniqueByKey.get(ride.key);
+        if (!existing || (existing.statusCode !== 'O' && ride.statusCode === 'O')) {
+            uniqueByKey.set(ride.key, ride);
+        }
+    }
+
+    // --- 1 y 2. Leer ambos documentos de Capa 3 en paralelo ---
+    const dailyDocId = `${park.id}_${dateStr}`;
+    let existingDailyRides = {};
+    let existingTrackerRides = {};
+    if (!DRY_RUN && db) {
+        const [dailySnap, trackerSnap] = await Promise.all([
+            db.collection('park_rides_daily_history').doc(dailyDocId).get(),
+            db.collection('park_rides_status_tracker').doc(park.id).get()
+        ]);
+        if (dailySnap.exists && dailySnap.data()?.rides && typeof dailySnap.data().rides === 'object') {
+            existingDailyRides = dailySnap.data().rides;
+        }
+        if (trackerSnap.exists && trackerSnap.data()?.rides && typeof trackerSnap.data().rides === 'object') {
+            existingTrackerRides = trackerSnap.data().rides;
+        }
+    }
+
+    const updatedDailyRides = { ...existingDailyRides };
+    for (const [key, ride] of uniqueByKey.entries()) {
+        const prevEntry = existingDailyRides[key];
+        const prevSamples = Array.isArray(prevEntry?.samples) ? [...prevEntry.samples] : [];
+        const newPoint = { t: timeStr, s: ride.statusCode };
+        if (ride.waitTime !== null && ride.waitTime !== undefined) {
+            newPoint.w = ride.waitTime;
+        }
+
+        // Evitar duplicados si el mismo minuto local ya existe
+        const lastIdx = prevSamples.length - 1;
+        if (lastIdx >= 0 && prevSamples[lastIdx]?.t === timeStr) {
+            prevSamples[lastIdx] = newPoint;
+        } else {
+            prevSamples.push(newPoint);
+        }
+
+        const rideRecord = {
+            name: ride.name,
+            samples: prevSamples
+        };
+        if (ride.entityId) {
+            rideRecord.entityId = ride.entityId;
+        } else if (prevEntry?.entityId) {
+            rideRecord.entityId = prevEntry.entityId;
+        }
+        updatedDailyRides[key] = rideRecord;
+    }
+
+    const dailyPayload = {
+        parkId: park.id,
+        date: dateStr,
+        intervalMinutes: 30,
+        lastUpdated: nowIso,
+        rides: updatedDailyRides
+    };
+
+    // --- 2. Tracker de estado multidía (`park_rides_status_tracker`) ---
+
+    const updatedTrackerRides = { ...existingTrackerRides };
+    for (const [key, ride] of uniqueByKey.entries()) {
+        const prev = existingTrackerRides[key];
+        const currStatus = ride.statusCode;
+
+        let trackerEntry;
+        if (!prev) {
+            // Primera vez que vemos esta atracción: no afirmamos haber visto la transición
+            trackerEntry = {
+                name: ride.name,
+                currentStatus: currStatus,
+                statusSinceDate: dateStr,
+                statusSinceTime: timeStr,
+                statusSinceIso: ride.lastUpdated || nowIso,
+                lastOperatingDate: currStatus === 'O' ? dateStr : null,
+                lastOperatingTime: currStatus === 'O' ? timeStr : null,
+                observedTransition: false
+            };
+        } else if (prev.currentStatus !== currStatus) {
+            // Transición real observada entre ejecuciones
+            trackerEntry = {
+                name: ride.name,
+                currentStatus: currStatus,
+                statusSinceDate: dateStr,
+                statusSinceTime: timeStr,
+                statusSinceIso: ride.lastUpdated || nowIso,
+                lastOperatingDate: currStatus === 'O' ? dateStr : (prev.lastOperatingDate || null),
+                lastOperatingTime: currStatus === 'O' ? timeStr : (prev.lastOperatingTime || null),
+                observedTransition: true
+            };
+        } else {
+            // Mismo estado que en la lectura anterior: conservamos fecha/hora de inicio original
+            trackerEntry = {
+                name: ride.name,
+                currentStatus: currStatus,
+                statusSinceDate: prev.statusSinceDate || dateStr,
+                statusSinceTime: prev.statusSinceTime || timeStr,
+                statusSinceIso: prev.statusSinceIso || ride.lastUpdated || nowIso,
+                lastOperatingDate: currStatus === 'O' ? dateStr : (prev.lastOperatingDate || null),
+                lastOperatingTime: currStatus === 'O' ? timeStr : (prev.lastOperatingTime || null),
+                observedTransition: Boolean(prev.observedTransition)
+            };
+        }
+
+        if (ride.entityId) {
+            trackerEntry.entityId = ride.entityId;
+        } else if (prev?.entityId) {
+            trackerEntry.entityId = prev.entityId;
+        }
+        updatedTrackerRides[key] = trackerEntry;
+    }
+
+    const trackerPayload = {
+        parkId: park.id,
+        lastUpdated: nowIso,
+        rides: updatedTrackerRides
+    };
+
+    if (DRY_RUN) {
+        const dailyKb = (Buffer.byteLength(JSON.stringify(dailyPayload), 'utf8') / 1024).toFixed(1);
+        const trackerKb = (Buffer.byteLength(JSON.stringify(trackerPayload), 'utf8') / 1024).toFixed(1);
+        const downCount = [...uniqueByKey.values()].filter(r => r.statusCode === 'D').length;
+        const refurbCount = [...uniqueByKey.values()].filter(r => r.statusCode === 'R').length;
+        console.log(`[DRY-RUN][${park.id}] park_rides_daily_history/${dailyDocId}: ${uniqueByKey.size} atracciones (${dailyKb} KB), down=${downCount}, refurb=${refurbCount}`);
+        console.log(`[DRY-RUN][${park.id}] park_rides_status_tracker/${park.id}: ${Object.keys(updatedTrackerRides).length} atracciones (${trackerKb} KB)`);
+        return;
+    }
+
+    await Promise.all([
+        db.collection('park_rides_daily_history').doc(dailyDocId).set(dailyPayload, { merge: false }),
+        db.collection('park_rides_status_tracker').doc(park.id).set(trackerPayload, { merge: false })
+    ]);
+    console.log(`[${park.id}] Capa 3 actualizada (${dateStr} ${timeStr}): ${uniqueByKey.size} atracciones en daily_history + status_tracker`);
+}
+
+async function processPark(park) {
+    const { dateStr, timeStr, nowIso } = getParkLocalDateTime(park.timeZone);
+
+    const isScheduleOpen = await isParkScheduleOpen(park.id, dateStr, timeStr);
+    if (!isScheduleOpen) {
+        console.log(`[${park.id}] Cerrado según calendario oficial (${dateStr} ${timeStr})`);
+        return;
+    }
+
+    const liveData = await fetchLiveWaitTimes(park);
+    if (!liveData || liveData.openRides === 0) {
+        console.log(`[${park.id}] Sin atracciones operativas en este momento (${dateStr} ${timeStr})`);
+        return;
+    }
+
+    // 1. Colección agregada existente `park_daily_history` (INTACTA, sin cambios de contrato)
+    if (!DRY_RUN) {
+        const docRef = db.collection('park_daily_history').doc(`${park.id}_${dateStr}`);
+        const existingSnap = await docRef.get();
+        const existingSamples = existingSnap.exists && Array.isArray(existingSnap.data().samples) ? existingSnap.data().samples : [];
+
+        const sample = {
+            time: timeStr,
+            avgWait: liveData.avgWait,
+            minWait: liveData.minWait,
+            maxWait: liveData.maxWait,
+            medianWait: liveData.medianWait,
+            coastersAvg: liveData.coastersAvg,
+            familyAvg: liveData.familyAvg,
+            waterAvg: liveData.waterAvg,
+            openRides: liveData.openRides,
+            totalRides: liveData.totalRides,
+            timestamp: nowIso
+        };
+
+        const allSamples = [...existingSamples, sample];
+        const validAvgWaits = allSamples.map(s => s.avgWait).filter(w => typeof w === 'number' && w >= 0);
+        const actualAvgWait = validAvgWaits.length > 0 ? Math.round(validAvgWaits.reduce((a, b) => a + b, 0) / validAvgWaits.length) : liveData.avgWait;
+        const actualCrowdPercentage = Math.min(100, Math.round((actualAvgWait / 50) * 100));
+
+        let actualCrowdLevel = 'MODERATE';
+        if (actualAvgWait < 8) actualCrowdLevel = 'VERY_LOW';
+        else if (actualAvgWait < 16) actualCrowdLevel = 'LOW';
+        else if (actualAvgWait < 31) actualCrowdLevel = 'MODERATE';
+        else if (actualAvgWait < 46) actualCrowdLevel = 'HIGH';
+        else if (actualAvgWait < 61) actualCrowdLevel = 'VERY_HIGH';
+        else actualCrowdLevel = 'EXTREME';
+
+        const peakSample = allSamples.reduce((max, curr) => (curr.maxWait > (max?.maxWait || 0) ? curr : max), allSamples[0]);
+        const peakHour = peakSample ? peakSample.time : timeStr;
+        const peakMaxWait = peakSample ? peakSample.maxWait : liveData.maxWait;
+
+        const dailySummary = {
+            actualAvgWait,
+            actualCrowdPercentage,
+            actualCrowdLevel,
+            peakHour,
+            peakMaxWait,
+            totalSamples: allSamples.length
+        };
+
+        await docRef.set({
+            parkId: park.id,
+            date: dateStr,
+            lastUpdated: nowIso,
+            dailySummary,
+            samples: admin.firestore.FieldValue.arrayUnion(sample)
+        }, { merge: true });
+
+        console.log(`[${park.id}] Muestra registrada (${dateStr} ${timeStr}): media=${liveData.avgWait}m (acum=${actualAvgWait}m / ${actualCrowdPercentage}%), mín=${liveData.minWait}m, máx=${liveData.maxWait}m, coasters=${liveData.coastersAvg}m, water=${liveData.waterAvg}m, ab=${liveData.openRides}/${liveData.totalRides}`);
+    } else {
+        console.log(`[DRY-RUN][${park.id}] park_daily_history (${dateStr} ${timeStr}): media=${liveData.avgWait}m, ab=${liveData.openRides}/${liveData.totalRides}`);
+    }
+
+    // 2. Nuevas colecciones por atracción (aisladas en try/catch para no afectar jamás a park_daily_history)
+    try {
+        await updatePerRideHistoryAndTracker(park, dateStr, timeStr, nowIso, liveData.allRides);
+    } catch (err) {
+        console.error(`[${park.id}] Error actualizando Capa 3 por atracción:`, err.message);
+    }
+}
+
+const CONCURRENCY = 8;
+
+async function runWithConcurrency(items, limit, worker) {
+    let nextIndex = 0;
+    const workerCount = Math.min(limit, items.length);
+    const runners = Array.from({ length: workerCount }, async () => {
+        while (nextIndex < items.length) {
+            const currentIndex = nextIndex++;
+            const item = items[currentIndex];
+            try {
+                await worker(item);
+            } catch (err) {
+                console.error(`Error procesando ${item.id}:`, err.message);
+            }
+        }
+    });
+    await Promise.all(runners);
+}
+
+async function main() {
+    console.log(`--- Iniciando recopilación del histórico diario de tiempos de espera (concurrencia=${CONCURRENCY}) ---`);
+    const parksToProcess = PARK_FILTER
+        ? PARKS_DATA.filter(p => p.id.toLowerCase() === PARK_FILTER)
+        : PARKS_DATA;
+
+    if (PARK_FILTER && parksToProcess.length === 0) {
+        console.error(`ERROR: Parque '${PARK_FILTER}' no encontrado en PARKS_DATA.`);
+        process.exit(1);
+    }
+
+    await runWithConcurrency(parksToProcess, CONCURRENCY, processPark);
+    console.log('--- Recopilación del histórico diario completada ---');
+    process.exit(0);
+}
+
+main();

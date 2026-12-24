@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">QUEUE Hub</string>
+    <string name="widget_name">Tempos de espera nas atrações</string>
+    <string name="trip_countdown_widget_name">Contagem decrescente</string>
+    <string name="trip_countdown_widget_description">Contagem decrescente 2×2 para a tua próxima visita ou evento</string>
+    <string name="trip_countdown_widget_preview_days">dias</string>
+    <string name="notification_channel_name">Alertas de Atrações</string>
+    <string name="notification_channel_description">Notificações para abertura e tempos de espera</string>
+    <string name="notification_ride_opened">📢 Já abriu! A atração está operacional.</string>
+    <string name="notification_wait_time_exact">⏱️ Espera de apenas %d min! Como solicitaste.</string>
+    <string name="notification_wait_time_lower">⏱️ Espera de apenas %d min! Abaixo do que solicitaste.</string>
+    <string name="notification_default_park_name">Queue Hub</string>
+    <string name="notification_action_view_map">Ver mapa</string>
+    <string name="notification_announcements_channel_name">Anúncios e atualizações</string>
+    <string name="notification_announcements_channel_description">Novidades da app, atualizações e avisos dos parques</string>
+    <string name="notification_action_update">Atualizar</string>
+    <string name="notification_action_open">Abrir</string>
+</resources>

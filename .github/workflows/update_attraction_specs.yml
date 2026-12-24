@@ -1,0 +1,70 @@
+name: Update Attraction Technical Specs
+
+on:
+  schedule:
+    # Se ejecuta una vez por semana los domingos a las 03:30 UTC
+    - cron: '30 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      park:
+        description: 'ID de parque opcional (ej: warner o warner,portaventura). Vacío = todos (46 parques)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Modo simulación (no escribe en Firestore)'
+        required: false
+        type: boolean
+        default: false
+      verbose:
+        description: 'Mostrar atracciones sin emparejar y una muestra JSON en el log'
+        required: false
+        type: boolean
+        default: false
+      skip_wikidata:
+        description: 'Omitir Wikidata / Wikimedia Commons (más rápido para pruebas)'
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  update-attraction-specs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Cache scripts node_modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: scripts/node_modules
+          key: ${{ runner.os }}-node-24-scripts-${{ hashFiles('scripts/package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        working-directory: ./scripts
+        run: npm install
+
+      - name: Run update attraction specs script
+        working-directory: ./scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          COASTERPEDIA_API_KEY: ${{ secrets.COASTERPEDIA_API_KEY }}
+          PARK_FAN_API_KEY: ${{ secrets.PARK_FAN_API_KEY }}
+          INPUT_PARK: ${{ inputs.park }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_VERBOSE: ${{ inputs.verbose }}
+          INPUT_SKIP_WIKIDATA: ${{ inputs.skip_wikidata }}
+        run: |
+          ARGS=""
+          if [ -n "$INPUT_PARK" ]; then ARGS="$ARGS --park=$INPUT_PARK"; fi
+          if [ "$INPUT_DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ "$INPUT_VERBOSE" = "true" ]; then ARGS="$ARGS --verbose"; fi
+          if [ "$INPUT_SKIP_WIKIDATA" = "true" ]; then ARGS="$ARGS --skip-wikidata"; fi
+          node update_attraction_specs.js $ARGS

@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="PlanningModeManager">
+    <option name="approvalStates">
+      <map>
+        <entry key="00beed61-8c97-478a-bec0-647b5b96ca90" value="false" />
+        <entry key="012cfa47-6261-4ff2-901b-27e6ad9a7207" value="false" />
+        <entry key="038e748d-5a61-4035-b703-6338d1af71c1" value="false" />
+        <entry key="04715d68-eb50-4e76-bff1-b604e279bbc1" value="false" />
+        <entry key="07953350-5ff7-4abe-9452-671643204e2a" value="false" />
+        <entry key="0fcad99b-bbfa-4464-9af3-e28425427b13" value="false" />
+        <entry key="164096cd-84b3-4e34-94d8-e74b83f9c303" value="false" />
+        <entry key="170d1b0b-6aed-4aed-8a07-762b57152929" value="false" />
+        <entry key="17bf7b46-4d6b-4474-a7d3-0a7f7156161f" value="false" />
+        <entry key="17ff0a58-62d7-4517-b0cf-f115ae93b257" value="false" />
+        <entry key="20260622-215333-2739c7df-fab1-4dcc-89d6-d10ac0fe342a" value="true" />
+        <entry key="20260623-205412-b5a5d6e1-9ad3-45fe-9951-fa343aa59ab1" value="true" />
+        <entry key="20260624-210652-d48df849-7320-48ab-a6f6-a5bc953aa296" value="true" />
+        <entry key="20260625-180503-4f659f8a-dc1c-42f3-9c23-65b6fc5b3b67" value="true" />
+        <entry key="20260625-191318-100c48e1-8690-4ddf-822e-542265b6e785" value="true" />
+        <entry key="20260628-180327-92d00064-64e8-43f1-9972-ff6963e0dd4b" value="true" />
+        <entry key="20260628-221424-9cf94f49-7f99-4098-96b8-67a99485498f" value="true" />
+        <entry key="20260629-174623-db65f9aa-ffc9-4522-9ec8-1cd5d5f1839d" value="true" />
+        <entry key="2431b373-e770-4559-8859-62258912ddce" value="false" />
+        <entry key="27a54594-f82b-4310-976d-ff3e3f6cc4ef" value="false" />
+        <entry key="2bfe06d0-7d8a-460a-863c-452e4dd65306" value="false" />
+        <entry key="2c3b530a-9e8e-4f64-98aa-720825cf4853" value="false" />
+        <entry key="2cc1541c-f351-4634-b791-08c12128d429" value="false" />
+        <entry key="430a5e9d-dbc3-4289-929d-84789f29548c" value="false" />
+        <entry key="45aa62a9-1127-46af-a1b2-8f27e4b6c257" value="false" />
+        <entry key="45d5ac6c-0db0-4080-a5b2-a515457ff9d3" value="false" />
+        <entry key="521d0c7a-c28c-4d9d-999d-3e13465dead8" value="false" />
+        <entry key="5ad2ae17-9e9b-48ff-90f1-c4efaabfd68a" value="false" />
+        <entry key="5af25647-8ad6-424f-91de-bc69c4d4f4bf" value="false" />
+        <entry key="5e0b2f4b-cee5-4466-95f8-208f169ad271" value="false" />
+        <entry key="6052b7e3-05bf-4791-9201-1ac21df0bfa5" value="false" />
+        <entry key="61ca99cd-b6f0-4c10-86b7-2a78f26e7e96" value="false" />
+        <entry key="71d11d5c-a7e5-4679-abb5-eefed6fa353a" value="false" />
+        <entry key="6e1466dc-f9ff-4217-ba89-03e168dffcce" value="false" />
+        <entry key="688ff84d-81c4-48d8-af2f-49118f608365" value="false" />
+        <entry key="73c9d02d-e32b-42eb-a3f6-538cfc2665bb" value="false" />
+        <entry key="762c09dc-d318-4e79-8158-14234b87d419" value="false" />
+        <entry key="768b1dd3-66d0-4ce6-8bf2-806a29a71cf9" value="false" />
+        <entry key="7af64c49-1ca7-42db-beb2-258b0fd090a6" value="false" />
+        <entry key="7c7973c4-e576-498d-a627-f7f1fc5cd60f" value="false" />
+        <entry key="84bc2157-a4fd-40da-8eac-476805882a2c" value="false" />
+        <entry key="9006571e-7bd3-4800-8142-88aac24fabdb" value="false" />
+        <entry key="9629ee39-2922-4975-8601-3ac29f1504c8" value="false" />
+        <entry key="98c74125-125a-4efb-bdfd-2852772f11a6" value="false" />
+        <entry key="a3906f08-f6df-485a-958b-b15a401b0964" value="false" />
+        <entry key="a3fdcbcc-59cd-4d73-8760-9f39755fffb2" value="false" />
+        <entry key="a49ad6f0-6d72-44aa-9d72-76ce01645c27" value="false" />
+        <entry key="aa59d29d-4ad3-44d4-8d73-b041b9abc794" value="false" />
+        <entry key="ad8b7994-13af-4ec4-9386-581f5a0020c5" value="false" />
+        <entry key="b5633bec-8dfe-41ca-aba5-08186798476d" value="false" />
+        <entry key="b9701ae6-08d0-4efb-b441-57d1921426e1" value="false" />
+        <entry key="c6362b6e-2f73-402e-828b-e2629092ae06" value="false" />
+        <entry key="c9782fab-ac5f-47cd-9403-056f8b31e9e1" value="false" />
+        <entry key="d3612a60-6345-499c-85a7-bcfc689e22c1" value="false" />
+        <entry key="d49d1d37-cc66-489d-aaad-0e3173106ead" value="false" />
+        <entry key="d63446d1-66b3-4590-8b2b-4377147465f7" value="false" />
+        <entry key="d7eaecb0-5687-4604-b7b3-9eb85581875c" value="false" />
+        <entry key="d90abeee-5051-4bcb-ac52-153103fce87f" value="false" />
+        <entry key="e2a6d3ce-960a-48c1-85c7-d9626312ff5e" value="false" />
+        <entry key="e4a544da-81b6-4dc0-b6f6-558b5808682a" value="false" />
+        <entry key="ebbddf0a-9526-4dfd-ad70-dd1fa75ff88a" value="false" />
+        <entry key="ed2ff10d-88de-49f3-add2-1c775a491fa6" value="false" />
+        <entry key="ef05acc8-4b65-49ae-9fcb-18bf11103e2b" value="false" />
+        <entry key="f2dca814-5610-4514-afa8-dbb7d38e14cf" value="false" />
+      </map>
+    </option>
+  </component>
+</project>

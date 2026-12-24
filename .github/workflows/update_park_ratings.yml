@@ -1,0 +1,31 @@
+name: Update Park Ratings
+
+on:
+  schedule:
+    # Se ejecuta el día 1 de cada mes a las 03:00 AM UTC
+    - cron: '0 3 1 * *'
+  workflow_dispatch:
+    # Permite ejecutar manualmente el flujo desde GitHub Actions
+
+jobs:
+  update-ratings:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        working-directory: ./scripts
+        run: npm install
+
+      - name: Run ratings update script
+        working-directory: ./scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+        run: node update_park_ratings.js

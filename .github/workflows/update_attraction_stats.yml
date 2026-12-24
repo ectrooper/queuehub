@@ -1,0 +1,102 @@
+name: Update Attraction Stats (park.fan)
+
+on:
+  schedule:
+    # 3 lotes diarios separados >3h para respetar con holgura el límite de 1.000 req/h de park.fan
+    # sin coincidir con update_forecasts.yml (00, 06, 12, 18 UTC)
+    - cron: '30 4 * * *'   # eu1: España, Francia, Italia, Reino Unido (~590 req)
+    - cron: '30 7 * * *'   # eu2: Alemania, Benelux, Polonia, Suecia (~750 req)
+    - cron: '30 11 * * *'  # us:  Estados Unidos y Canadá (~520 req)
+  workflow_dispatch:
+    inputs:
+      region:
+        description: 'Lote regional: eu1, eu2, us, eu o all (ignorado si rellenas park)'
+        required: false
+        type: choice
+        default: 'eu1'
+        options:
+          - eu1
+          - eu2
+          - us
+          - eu
+          - all
+      park:
+        description: 'ID de parque opcional (ej: warner,portaventura). Vacío = usa region'
+        required: false
+        default: ''
+      only_open:
+        description: 'Procesar solo parques abiertos según park.fan'
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Modo simulación (no escribe en Firestore)'
+        required: false
+        type: boolean
+        default: false
+      verbose:
+        description: 'Mostrar detalle de endpoints y una muestra JSON en el log'
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  update-attraction-stats:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Cache scripts node_modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: scripts/node_modules
+          key: ${{ runner.os }}-node-24-scripts-${{ hashFiles('scripts/package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        working-directory: ./scripts
+        run: npm install
+
+      - name: Run update attraction stats script
+        working-directory: ./scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          PARK_FAN_API_KEY: ${{ secrets.PARK_FAN_API_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_REGION: ${{ inputs.region }}
+          INPUT_PARK: ${{ inputs.park }}
+          INPUT_ONLY_OPEN: ${{ inputs.only_open }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_VERBOSE: ${{ inputs.verbose }}
+        run: |
+          ARGS=()
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            if [ "$EVENT_SCHEDULE" = "30 4 * * *" ]; then
+              ARGS+=( "--region=eu1" )
+            elif [ "$EVENT_SCHEDULE" = "30 7 * * *" ]; then
+              ARGS+=( "--region=eu2" )
+            elif [ "$EVENT_SCHEDULE" = "30 11 * * *" ]; then
+              ARGS+=( "--region=us" )
+            else
+              ARGS+=( "--region=eu1" )
+            fi
+          else
+            if [ -n "$INPUT_PARK" ]; then
+              ARGS+=( "--park=$INPUT_PARK" )
+            elif [ -n "$INPUT_REGION" ]; then
+              ARGS+=( "--region=$INPUT_REGION" )
+            fi
+            if [ "$INPUT_ONLY_OPEN" = "true" ]; then ARGS+=( "--only-open" ); fi
+            if [ "$INPUT_DRY_RUN" = "true" ]; then ARGS+=( "--dry-run" ); fi
+            if [ "$INPUT_VERBOSE" = "true" ]; then ARGS+=( "--verbose" ); fi
+          fi
+          node update_attraction_stats.js "${ARGS[@]}"

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="110dp"
+    android:minHeight="110dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:resizeMode="none"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable"
+    android:configure="com.ljcf.queuehub.widget.TripCountdownWidgetConfigActivity"
+    android:description="@string/trip_countdown_widget_description"
+    android:initialLayout="@layout/glance_default_layout"
+    android:previewLayout="@layout/trip_countdown_widget_preview"
+    android:previewImage="@drawable/ico_dias_para_256" />

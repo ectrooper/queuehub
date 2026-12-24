@@ -1,0 +1,39 @@
+name: Update Park Forecasts
+
+on:
+  schedule:
+    # Se ejecuta cada 6 horas (00:00, 06:00, 12:00, 18:00 UTC) para optimizar minutos de Actions y cuota park.fan
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    # Permite ejecutar el flujo manualmente desde la pestaña Actions
+
+jobs:
+  update-firestore:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Cache scripts node_modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: scripts/node_modules
+          key: ${{ runner.os }}-node-24-scripts-${{ hashFiles('scripts/package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        working-directory: ./scripts
+        run: npm install
+
+      - name: Run update script
+        working-directory: ./scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          PARK_FAN_API_KEY: ${{ secrets.PARK_FAN_API_KEY }}
+        run: node update_forecasts.js

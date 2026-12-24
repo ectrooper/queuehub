@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "681443502663",
+    "project_id": "proyecto-queue-hub",
+    "storage_bucket": "proyecto-queue-hub.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:681443502663:android:fac8c7cec0ededfb939f62",
+        "android_client_info": {
+          "package_name": "com.ljcf.queuehub"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBqvzCKVMZRbeBSDGSSqcvYaJPh-5Qy7_8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

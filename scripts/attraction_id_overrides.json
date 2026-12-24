@@ -1,0 +1,211 @@
+{
+  "_comment": "Overrides manuales para emparejamiento de parques y atracciones (Fase 5). Las claves de atracción deben coincidir con normalizeRideKey(nombre).",
+  "parks": {
+    "altontowers": {
+      "coasterpediaParkId": 2027
+    },
+    "daw": {
+      "coasterpediaQueries": ["Disney Adventure World", "Walt Disney Studios Park"],
+      "wikidataQueries": ["Walt Disney Studios Park", "Disney Adventure World"],
+      "commonsCategory": "Walt Disney Studios Park"
+    },
+    "plopsa_de": {
+      "coasterpediaQueries": ["Plopsaland Deutschland", "Holiday Park"],
+      "wikidataQueries": ["Holiday Park Haßloch", "Plopsaland Deutschland", "Holiday Park (Germany)"],
+      "commonsCategory": "Holiday Park (Haßloch)"
+    },
+    "plopsa_belg": {
+      "coasterpediaQueries": ["Plopsaland Belgium", "Plopsaland De Panne"],
+      "wikidataQueries": ["Plopsaland De Panne", "Plopsaland Belgium"],
+      "commonsCategory": "Plopsaland De Panne"
+    },
+    "blackpool": {
+      "coasterpediaQueries": ["Pleasure Beach Resort", "Blackpool Pleasure Beach"],
+      "wikidataQueries": ["Blackpool Pleasure Beach", "Pleasure Beach Resort"],
+      "commonsCategory": "Blackpool Pleasure Beach"
+    },
+    "islands_adventure": {
+      "coasterpediaQueries": ["Universal Islands of Adventure", "Islands of Adventure"],
+      "wikidataQueries": ["Universal's Islands of Adventure", "Universal Islands of Adventure"],
+      "commonsCategory": "Universal's Islands of Adventure"
+    },
+    "bg_tampa": {
+      "coasterpediaQueries": ["Busch Gardens Tampa Bay", "Busch Gardens Tampa"],
+      "wikidataQueries": ["Busch Gardens Tampa Bay"]
+    },
+    "dlc": {
+      "coasterpediaQueries": ["Disneyland", "Disneyland Park"],
+      "wikidataQueries": ["Disneyland"],
+      "commonsCategory": "Disneyland"
+    },
+    "dlp": {
+      "coasterpediaQueries": ["Disneyland Park", "Disneyland Paris"],
+      "wikidataQueries": ["Disneyland Park (Paris)", "Disneyland Park"],
+      "commonsCategory": "Disneyland Park (Paris)"
+    },
+    "portaventura": {
+      "commonsCategory": "PortAventura Park"
+    },
+    "warner": {
+      "commonsCategory": "Parque Warner Madrid"
+    },
+    "pam": {
+      "commonsCategory": "Parque de Atracciones de Madrid"
+    },
+    "ferrariland": {
+      "commonsCategory": "Ferrari Land"
+    },
+    "isla_magica": {
+      "commonsCategory": "Isla Mágica"
+    }
+  },
+  "attractions": {
+    "warner": {
+      "batman gotham city escape": {
+        "aliases": ["Batman Gotham City Escape", "BATMAN Gotham City Escape"]
+      },
+      "superman la atraccion de acero": {
+        "aliases": ["Superman: La Atracción de Acero", "Superman La Atracción de Acero"]
+      },
+      "shadows of arkham": {
+        "aliases": ["Batman: Arkham Asylum", "Shadows of Arkham", "Batman La Fuga"]
+      },
+      "coaster express": {
+        "aliases": ["Coaster-Express", "Wild Wild West"]
+      },
+      "stunt fall": {
+        "aliases": ["Stunt Fall"]
+      },
+      "correcaminos bip bip": {
+        "aliases": ["Correcaminos Bip, Bip", "Correcaminos Bip Bip"]
+      },
+      "tom y jerry": {
+        "aliases": ["Tom & Jerry", "Tom y Jerry"]
+      }
+    },
+    "portaventura": {
+      "shambhala": {
+        "aliases": ["Shambhala", "Shambhala: Expedición al Himalaya"]
+      },
+      "dragon khan": {
+        "aliases": ["Dragon Khan"]
+      },
+      "furius baco": {
+        "aliases": ["Furius Baco"]
+      },
+      "uncharted el enigma de penitence": {
+        "aliases": ["Uncharted: The Enigma of Penitence", "Uncharted: El Enigma de Penitence", "Uncharted"]
+      },
+      "stampida": {
+        "aliases": ["Stampida", "Stampida Azul", "Stampida Roja"]
+      },
+      "hurakan condor": {
+        "aliases": ["Hurakan Condor", "Huracán Cóndor", "Hurakan Kondor"]
+      },
+      "tutuki splash": {
+        "aliases": ["Tutuki Splash"]
+      },
+      "silver river flume": {
+        "aliases": ["Silver River Flume"]
+      },
+      "grand canyon rapids": {
+        "aliases": ["Grand Canyon Rapids"]
+      }
+    },
+    "ferrariland": {
+      "red force": {
+        "aliases": ["Red Force"]
+      },
+      "thrill towers": {
+        "aliases": ["Thrill Towers", "Torres de Caída Libre"]
+      }
+    },
+    "pam": {
+      "abismo": {
+        "aliases": ["Abismo"]
+      },
+      "tarantula": {
+        "aliases": ["Tarántula", "Tarantula"]
+      },
+      "tornado": {
+        "aliases": ["Tornado"]
+      },
+      "vertigo": {
+        "aliases": ["Vértigo", "Vertigo"]
+      },
+      "tnt tren de la mina": {
+        "aliases": ["TNT Tren de la Mina", "Tren de la Mina"]
+      },
+      "la lanzadera": {
+        "aliases": ["La Lanzadera", "Lanzadera"]
+      }
+    },
+    "isla_magica": {
+      "jaguar": {
+        "aliases": ["Jaguar", "El Jaguar"]
+      },
+      "anaconda": {
+        "aliases": ["Anaconda"]
+      },
+      "el desafio": {
+        "aliases": ["El Desafío", "El Desafio"]
+      },
+      "iguazu": {
+        "aliases": ["Iguazú", "Iguazu"]
+      }
+    },
+    "dlp": {
+      "star wars hyperspace mountain": {
+        "aliases": ["Space Mountain", "Hyperspace Mountain", "Star Wars Hyperspace Mountain"]
+      },
+      "big thunder mountain": {
+        "aliases": ["Big Thunder Mountain", "Big Thunder Mountain Railroad"]
+      },
+      "indiana jones and the temple of peril": {
+        "aliases": ["Indiana Jones and the Temple of Peril", "Indiana Jones et le Temple du Péril"]
+      }
+    },
+    "daw": {
+      "avengers assemble flight force": {
+        "aliases": ["Avengers Assemble: Flight Force", "Rock 'n' Roller Coaster avec Aerosmith"]
+      },
+      "crushs coaster": {
+        "aliases": ["Crush's Coaster", "Crushs Coaster"]
+      },
+      "the twilight zone tower of terror": {
+        "aliases": ["The Twilight Zone Tower of Terror", "Tower of Terror"]
+      }
+    },
+    "europapark": {
+      "voltron nevera powered by rimac": {
+        "aliases": ["Voltron Nevera", "Voltron Nevera powered by Rimac", "Voltron"]
+      },
+      "blue fire megacoaster": {
+        "aliases": ["Blue Fire Megacoaster", "blue fire Megacoaster", "Blue Fire"]
+      },
+      "wodan timburcoaster": {
+        "aliases": ["Wodan Timbur Coaster", "WODAN - Timburcoaster", "Wodan"]
+      },
+      "silver star": {
+        "aliases": ["Silver Star"]
+      },
+      "eurosat cancan coaster": {
+        "aliases": ["Eurosat - CanCan Coaster", "Eurosat CanCan Coaster", "Eurosat"]
+      }
+    },
+    "phantasialand": {
+      "f l y": {
+        "aliases": ["F.L.Y.", "FLY"]
+      },
+      "taron": {
+        "aliases": ["Taron"]
+      },
+      "black mamba": {
+        "aliases": ["Black Mamba"]
+      },
+      "chiapas die wasserbahn": {
+        "aliases": ["Chiapas", "Chiapas - DIE Wasserbahn"]
+      }
+    }
+  }
+}

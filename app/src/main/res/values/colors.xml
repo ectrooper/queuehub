@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="purple_200">#FFBB86FC</color>
+    <color name="purple_500">#FF6200EE</color>
+    <color name="purple_700">#FF3700B3</color>
+    <color name="teal_200">#FF03DAC5</color>
+    <color name="teal_700">#FF018786</color>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+
+    <!-- Widget Colors -->
+    <color name="widget_gold">#FFFFD54F</color>
+    <color name="widget_gold_alpha80">#CCFFD54F</color>
+    <color name="widget_gold_alpha15">#26FFD54F</color>
+    <color name="widget_gray_text">#FF989DB0</color>
+    <color name="widget_gray_text_alpha60">#99989DB0</color>
+    <color name="widget_dark_red">#FFB71C1C</color>
+    <color name="widget_light_red">#FFFFCDD2</color>
+    <color name="widget_green">#FF69F0AE</color>
+    <color name="widget_dark_green">#FF1B5E20</color>
+    <color name="widget_purple">#FFE1BEE7</color>
+    <color name="widget_dark_purple">#FF4A148C</color>
+    <color name="widget_orange">#FFF57F17</color>
+    <color name="widget_dark_blue">#FF1E2135</color>
+    <color name="widget_menu_bg">#FF1D1F2F</color>
+    <color name="widget_bright_red">#FFFF5252</color>
+</resources>

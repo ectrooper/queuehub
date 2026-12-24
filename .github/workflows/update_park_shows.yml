@@ -1,0 +1,39 @@
+name: Update Official Park Shows
+
+on:
+  schedule:
+    # Se ejecuta todos los días a las 04:00 AM UTC
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    # Permite ejecutar el flujo manualmente desde GitHub Actions
+
+jobs:
+  update-shows:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Cache scripts node_modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: scripts/node_modules
+          key: ${{ runner.os }}-node-24-scripts-${{ hashFiles('scripts/package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        working-directory: ./scripts
+        run: npm install
+
+      - name: Run update park shows script
+        working-directory: ./scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          STAY_CMS_JWT: ${{ secrets.STAY_CMS_JWT }}
+        run: node update_park_shows.js

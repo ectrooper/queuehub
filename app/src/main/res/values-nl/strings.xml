@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">QUEUE Hub</string>
+    <string name="widget_name">Wachttijden attracties</string>
+    <string name="trip_countdown_widget_name">Aftellen</string>
+    <string name="trip_countdown_widget_description">2×2-aftelwidget voor je volgende parkbezoek of evenement</string>
+    <string name="trip_countdown_widget_preview_days">dagen</string>
+    <string name="notification_channel_name">Attractie-waarschuwingen</string>
+    <string name="notification_channel_description">Meldingen voor openingen en wachttijden</string>
+    <string name="notification_ride_opened">📢 Nu geopend! De attractie is operationeel.</string>
+    <string name="notification_wait_time_exact">⏱️ Wachttijd slechts %d min! Zoals ingesteld.</string>
+    <string name="notification_wait_time_lower">⏱️ Wachttijd slechts %d min! Lager dan ingesteld.</string>
+    <string name="notification_default_park_name">Queue Hub</string>
+    <string name="notification_action_view_map">Kaart bekijken</string>
+    <string name="notification_announcements_channel_name">Aankondigingen &amp; updates</string>
+    <string name="notification_announcements_channel_description">App-nieuws, updates en parkmeldingen</string>
+    <string name="notification_action_update">Bijwerken</string>
+    <string name="notification_action_open">Openen</string>
+</resources>

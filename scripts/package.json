@@ -1,0 +1,9 @@
+{
+  "name": "queue-hub-updater",
+  "version": "1.0.0",
+  "description": "Script para actualizar previsiones en Firestore",
+  "main": "update_forecasts.js",
+  "dependencies": {
+    "firebase-admin": "^12.0.0"
+  }
+}

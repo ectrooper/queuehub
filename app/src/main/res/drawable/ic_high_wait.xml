@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+  <!-- Triangle danger container -->
+  <path
+      android:fillColor="#E53935"
+      android:pathData="M12,2L1,21H23ZM12,5.5L19.9,19H4.1Z" />
+  <!-- Hourglass inside shape -->
+  <path
+      android:fillColor="#E53935"
+      android:pathData="M10,9.8H14V11.3L12.5,13.8L14,16.3V17.8H10V16.3L11.5,13.8L10,11.3Z" />
+</vector>

@@ -1,0 +1,30 @@
+name: Update Isla Magica Schedule
+
+on:
+  schedule:
+    # Se ejecuta todos los lunes a las 03:00 AM UTC
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+    # Permite ejecutar el flujo manualmente desde la pestaña Actions
+
+jobs:
+  update-schedule:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        working-directory: ./scripts
+        run: npm install
+
+      - name: Run update script
+        working-directory: ./scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: node update_islamagica_schedule.js
