@@ -33,9 +33,9 @@ const USER_AGENT = 'QueueHub/2.2 (mailto:queuehub.inc@gmail.com)';
 const PARK_FAN_API_KEY = (process.env.PARK_FAN_API_KEY || '').trim();
 const PARK_FAN_BASE = 'https://api.park.fan';
 
-// Concurrencia moderada + pequeño ritmo para respetar el límite de 1.000 req/h sin ráfagas agresivas
-const ATTRACTION_CONCURRENCY = 5;
-const REQUEST_GAP_MS = 120;
+// Concurrencia moderada + pequeño ritmo para respetar límites por minuto y 1.000 req/h sin 429
+const ATTRACTION_CONCURRENCY = 3;
+const REQUEST_GAP_MS = 220;
 
 if (!PARK_FAN_API_KEY) {
     console.error('ERROR: No se ha encontrado la variable PARK_FAN_API_KEY');
@@ -565,7 +565,7 @@ async function processPark(park) {
 
     await runWithConcurrency(attractions, ATTRACTION_CONCURRENCY, async (item) => {
         if (rateLimitExhausted || authFailed) return;
-        const res = await parkFanGet(`/${park.parkFanPath}/attractions/${encodeURIComponent(item.slug)}`);
+        const res = await parkFanGet(`/${park.parkFanPath}/attractions/${encodeURIComponent(item.slug)}?forecast=true`);
         if (!res.ok || !res.data) {
             failedCount++;
             return;

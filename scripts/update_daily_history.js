@@ -586,6 +586,134 @@ function deduplicateRidesByKey(allRides) {
     return uniqueByKey;
 }
 
+function parseHHmmToMinutes(hhmm) {
+    if (typeof hhmm !== 'string' || hhmm.length < 5) return null;
+    const h = parseInt(hhmm.substring(0, 2), 10);
+    const m = parseInt(hhmm.substring(3, 5), 10);
+    if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) return null;
+    return h * 60 + m;
+}
+
+/**
+ * Resume la jornada de una atracción a partir de sus muestras compactas de hoy para el acumulado móvil de 30 días:
+ * - Cuenta tanto paradas confirmadas (`D`) como cierres temporales intradía (`O -> C -> O`).
+ * - Calcula minutos operativos (`om`) y minutos en parada (`dm`) ponderados por tiempo real dentro de la ventana activa.
+ */
+function summarizeRideDayFor30d(samples, intervalMinutes) {
+    if (!Array.isArray(samples) || samples.length === 0) return null;
+    const safeInterval = Math.max(1, Number(intervalMinutes) || 30);
+    const maxSegMin = Math.max(safeInterval, 30);
+
+    const parsed = samples
+        .map(s => ({ t: s?.t, s: String(s?.s || 'C').toUpperCase(), min: parseHHmmToMinutes(s?.t) }))
+        .filter(item => item.min !== null)
+        .sort((a, b) => a.min - b.min);
+
+    if (parsed.length === 0) return null;
+
+    const firstOpIdx = parsed.findIndex(p => p.s === 'O');
+    let lastOpIdx = -1;
+    for (let i = parsed.length - 1; i >= 0; i--) {
+        if (parsed[i].s === 'O') {
+            lastOpIdx = i;
+            break;
+        }
+    }
+
+    let stops = 0;
+    let idx = 0;
+    while (idx < parsed.length) {
+        const st = parsed[idx].s;
+        if (st === 'D') {
+            stops++;
+            while (idx < parsed.length && parsed[idx].s === 'D') idx++;
+        } else if (st === 'C') {
+            const startIdx = idx;
+            while (idx < parsed.length && parsed[idx].s === 'C') idx++;
+            const endIdx = idx - 1;
+            const hasOpBefore = firstOpIdx >= 0 && startIdx > firstOpIdx;
+            const hasOpAfter = lastOpIdx >= 0 && endIdx < lastOpIdx;
+            if (hasOpBefore && hasOpAfter) {
+                stops++;
+            }
+        } else {
+            idx++;
+        }
+    }
+
+    // Ventana activa: desde primera operación (o primer DOWN si nunca abrió) hasta última operación (o último DOWN)
+    let windowStart = firstOpIdx;
+    let windowEnd = lastOpIdx;
+    const firstDownIdx = parsed.findIndex(p => p.s === 'D');
+    let lastDownIdx = -1;
+    for (let i = parsed.length - 1; i >= 0; i--) {
+        if (parsed[i].s === 'D') {
+            lastDownIdx = i;
+            break;
+        }
+    }
+    if (firstDownIdx >= 0) {
+        windowStart = windowStart < 0 ? firstDownIdx : Math.min(windowStart, firstDownIdx);
+    }
+    if (lastDownIdx >= 0) {
+        windowEnd = windowEnd < 0 ? lastDownIdx : Math.max(windowEnd, lastDownIdx);
+    }
+    if (windowStart < 0 || windowEnd < windowStart) return null;
+
+    let opMin = 0;
+    let downMin = 0;
+    if (windowStart === windowEnd) {
+        const st = parsed[windowStart].s;
+        if (st === 'O') opMin = safeInterval;
+        else if (st === 'D') downMin = safeInterval;
+    } else {
+        for (let i = windowStart; i <= windowEnd; i++) {
+            const cur = parsed[i];
+            let seg = safeInterval;
+            if (i < windowEnd) {
+                const diff = parsed[i + 1].min - cur.min;
+                if (diff > 0) seg = Math.min(diff, maxSegMin);
+            }
+            if (cur.s === 'O') {
+                opMin += seg;
+            } else if (cur.s === 'D') {
+                downMin += seg;
+            } else if (cur.s === 'C' && firstOpIdx >= 0 && i > firstOpIdx && i < lastOpIdx) {
+                downMin += seg;
+            }
+        }
+    }
+
+    if (opMin <= 0 && downMin <= 0) return null;
+    return {
+        s: stops,
+        om: Math.round(opMin),
+        dm: Math.round(downMin)
+    };
+}
+
+function pruneH30Map(rawH30, refDateStr) {
+    const out = {};
+    if (!rawH30 || typeof rawH30 !== 'object') return out;
+    const refMs = Date.parse(`${refDateStr}T00:00:00Z`);
+    const maxAgeMs = 30 * 24 * 60 * 60 * 1000;
+
+    for (const [dKey, val] of Object.entries(rawH30)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dKey) || !val || typeof val !== 'object') continue;
+        const dMs = Date.parse(`${dKey}T00:00:00Z`);
+        if (Number.isNaN(dMs) || Number.isNaN(refMs)) continue;
+        const diffMs = refMs - dMs;
+        if (diffMs >= 0 && diffMs <= maxAgeMs) {
+            out[dKey] = {
+                s: Math.max(0, Math.round(Number(val.s) || 0)),
+                om: Math.max(0, Math.round(Number(val.om) || 0)),
+                dm: Math.max(0, Math.round(Number(val.dm) || 0))
+            };
+        }
+    }
+    return out;
+}
+
 /**
  * Capa 3 (volcado único por bloque de 30 min): escribe en UNA sola operación por parque:
  * 1) `park_rides_daily_history/{parkId}_{YYYY-MM-DD}` con todas las transiciones/cambios de los ticks del lote.
@@ -703,14 +831,34 @@ async function flushPerRideBatch(park, dateStr, ticks) {
             } else if (prevTracker?.entityId) {
                 trackerEntry.entityId = prevTracker.entityId;
             }
+            if (prevTracker?.h30 && typeof prevTracker.h30 === 'object') {
+                trackerEntry.h30 = prevTracker.h30;
+            }
             updatedTrackerRides[key] = trackerEntry;
         }
     });
 
+    const effectiveIntervalMinutes = SAMPLES_COUNT > 1 ? INTERVAL_MINUTES : 30;
+
+    // 3. Actualizar acumulado móvil propio de 30 días (`h30`) en el mismo tracker (0 escrituras extra)
+    for (const [key, trackerEntry] of Object.entries(updatedTrackerRides)) {
+        const prunedH30 = pruneH30Map(trackerEntry?.h30, dateStr);
+        const rideDailySamples = updatedDailyRides[key]?.samples;
+        const todaySummary = summarizeRideDayFor30d(rideDailySamples, effectiveIntervalMinutes);
+        if (todaySummary) {
+            prunedH30[dateStr] = todaySummary;
+        }
+        if (Object.keys(prunedH30).length > 0) {
+            trackerEntry.h30 = prunedH30;
+        } else {
+            delete trackerEntry.h30;
+        }
+    }
+
     const dailyPayload = {
         parkId: park.id,
         date: dateStr,
-        intervalMinutes: SAMPLES_COUNT > 1 ? INTERVAL_MINUTES : 30,
+        intervalMinutes: effectiveIntervalMinutes,
         lastUpdated: lastNowIso,
         rides: updatedDailyRides
     };
