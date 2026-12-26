@@ -165,8 +165,11 @@ data class Reliability30dSummary(
     val daysTracked: Int = 0,
     val operatingDays: Int = 0,
     val totalDownCount: Int = 0,
+    val availabilityPercentage: Int? = null,
+    val isLiveMerged: Boolean = false,
 ) {
-    fun hasMeaningfulData(): Boolean = daysTracked > 0 && (operatingDays > 0 || totalDownCount > 0)
+    fun hasMeaningfulData(): Boolean =
+        daysTracked > 0 && (operatingDays > 0 || totalDownCount > 0 || availabilityPercentage != null)
 }
 
 @Keep
@@ -240,6 +243,13 @@ enum class RideWaitTrend {
 }
 
 @Keep
+data class DailyReliabilityEntry(
+    val stops: Int = 0,
+    val operatingMinutes: Int = 0,
+    val downMinutes: Int = 0,
+)
+
+@Keep
 data class RideStatusTrackerEntry(
     val canonicalKey: String = "",
     val entityId: String? = null,
@@ -251,6 +261,7 @@ data class RideStatusTrackerEntry(
     val lastOperatingDate: String? = null,     // YYYY-MM-DD local del parque
     val lastOperatingTime: String? = null,     // HH:mm local del parque
     val observedTransition: Boolean = false,
+    val recent30d: Map<String, DailyReliabilityEntry> = emptyMap(),
 )
 
 @Keep
@@ -274,6 +285,8 @@ data class RideAvailabilitySummary(
     val maxWaitTimeToday: String? = null,
     val operatingSamplesCount: Int = 0,
     val activeWindowSamplesCount: Int = 0,
+    val operatingMinutesToday: Int = 0,
+    val unavailableMinutesToday: Int = 0,
     val availabilityPercentage: Int? = null,
     val confirmedDownMinutes: Int = 0,
     val tempClosureMinutes: Int = 0,
@@ -299,6 +312,7 @@ data class AttractionDetailBundle(
     val parkFanStats: ParkFanAttractionStats? = null,
     val availability: RideAvailabilitySummary = RideAvailabilitySummary(),
     val trackerEntry: RideStatusTrackerEntry? = null,
+    val mergedReliability30d: Reliability30dSummary? = null,
     val parkTodayDate: String = "",
     val isLoading: Boolean = false,
 ) {

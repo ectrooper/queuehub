@@ -15,9 +15,9 @@ on:
         type: boolean
         default: false
       samples:
-        description: 'Número de capturas en el lote (1 = prueba rápida, 6 = lote completo de 30 min)'
+        description: 'Número de capturas en el lote (6 = lote completo de 30 min, 1 = prueba rápida)'
         required: false
-        default: '1'
+        default: '6'
       interval:
         description: 'Minutos entre capturas (defecto: 5)'
         required: false

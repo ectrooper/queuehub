@@ -89,7 +89,7 @@ const PARKS_DATA = [
     { id: 'chessington', entityId: 'ae959d1f-9fcc-4aab-8063-71e641fa57f4', timeZone: 'Europe/London' },
     { id: 'paultons', entityId: '6535c36f-ea51-4156-824e-f304b27fb1f6', timeZone: 'Europe/London' },
     { id: 'blackpool', entityId: '3782a489-b9ca-428f-8bb5-4de4fc38d815', timeZone: 'Europe/London' },
-    { id: 'toverland', entityId: 'c11ad942-8f5d-4642-862c-30d8b7a414e3', timeZone: 'Europe/Amsterdam' },
+    { id: 'toverland', entityId: 'c11ad942-8f5d-4642-862c-30d8b7a414e3', scheduleEntityId: 'f4bd1a23-44f0-444b-a91c-8d24f6ec5b1f', timeZone: 'Europe/Amsterdam' },
     { id: 'energylandia', entityId: 'd13baede-ab6d-419e-930a-ce7029a092e5', timeZone: 'Europe/Warsaw' },
     { id: 'heide', entityId: '66e12a41-3a09-40cd-8f55-8d335d9d7d93', timeZone: 'Europe/Berlin' },
     { id: 'hansa', entityId: '5f28a518-dfb4-4650-a642-2d88c8e30d8e', timeZone: 'Europe/Berlin' },
@@ -246,46 +246,175 @@ function mapStatusToCode(rawStatus) {
     return 'C';
 }
 
-// Caché en memoria de horarios de `park_schedules` para toda la ejecución (evita lecturas repetidas en los 6 ticks)
+// Caché en memoria de horarios oficiales para toda la ejecución (0 lecturas repetidas en los 6 ticks)
 const scheduleCache = new Map();
+const POST_CLOSE_GRACE_MINUTES = 90;
+const PRE_OPEN_BUFFER_MINUTES = 5;
 
-async function getParkScheduleDays(parkId) {
-    if (DRY_RUN || !db) return null;
-    if (scheduleCache.has(parkId)) return scheduleCache.get(parkId);
-    try {
-        const snap = await db.collection('park_schedules').doc(parkId).get();
-        const days = snap.exists && Array.isArray(snap.data()?.days) ? snap.data().days : null;
-        scheduleCache.set(parkId, days);
-        return days;
-    } catch (_err) {
-        return null;
+async function getParkScheduleEntries(park) {
+    if (scheduleCache.has(park.id)) return scheduleCache.get(park.id);
+
+    let entries = null;
+    if (park.type === 'ISLA_MAGICA') {
+        if (!DRY_RUN && db) {
+            try {
+                const snap = await db.collection('park_schedules').doc(park.id).get();
+                if (snap.exists) {
+                    const data = snap.data();
+                    if (typeof data?.raw_json === 'string' && data.raw_json.trim()) {
+                        const parsed = JSON.parse(data.raw_json);
+                        entries = Array.isArray(parsed)
+                            ? parsed
+                            : (Array.isArray(parsed?.schedule) ? parsed.schedule : null);
+                    } else if (Array.isArray(data?.days)) {
+                        entries = data.days;
+                    }
+                }
+            } catch (_err) {
+                entries = null;
+            }
+        }
+    } else {
+        const scheduleId = park.scheduleEntityId || park.entityId;
+        if (scheduleId) {
+            try {
+                const res = await fetch(`https://api.themeparks.wiki/v1/entity/${scheduleId}/schedule`, {
+                    headers: { 'Accept': 'application/json' }
+                });
+                if (res.ok) {
+                    const json = await res.json();
+                    if (Array.isArray(json?.schedule)) {
+                        entries = json.schedule;
+                    }
+                }
+            } catch (_err) {
+                entries = null;
+            }
+        }
     }
+
+    scheduleCache.set(park.id, entries);
+    return entries;
 }
 
-async function isParkScheduleOpen(parkId, dateStr, timeStr) {
-    if (DRY_RUN || !db) return true;
-    try {
-        const days = await getParkScheduleDays(parkId);
-        if (!days) return true;
-        const todaySchedule = days.find(d => d.date === dateStr);
-        if (!todaySchedule) return true;
-        if (todaySchedule.type === 'CLOSED') return false;
-
-        if (todaySchedule.openingTime && todaySchedule.closingTime) {
-            const open = todaySchedule.openingTime.substring(0, 5);
-            const close = todaySchedule.closingTime.substring(0, 5);
-
-            if (close < open) {
-                if (timeStr >= open || timeStr <= close) return true;
-            } else {
-                if (timeStr >= open && timeStr <= close) return true;
-            }
-            return false;
-        }
-        return true;
-    } catch (_err) {
-        return true;
+/**
+ * Evalúa el estado del horario oficial del parque en `nowMs` considerando TODOS los bloques activos
+ * del día (regular, EXTRA_HOURS, eventos especiales) y el margen post-cierre para vaciado de colas.
+ */
+async function evaluateParkScheduleState(park, dateStr, timeStr, nowMs) {
+    const entries = await getParkScheduleEntries(park);
+    if (!Array.isArray(entries) || entries.length === 0) {
+        return { status: 'UNKNOWN' };
     }
+
+    let minActiveOpenMsToday = null;
+    let latestClosedAgoMin = null;
+    let hasTodayEntry = false;
+    let hasTodayExplicitClosed = false;
+
+    for (const entry of entries) {
+        if (!entry || typeof entry !== 'object') continue;
+        const entryDate = typeof entry.date === 'string' ? entry.date.substring(0, 10) : '';
+        const type = String(entry.type || '').toUpperCase();
+
+        if (entryDate === dateStr) {
+            hasTodayEntry = true;
+            if (type === 'CLOSED') {
+                hasTodayExplicitClosed = true;
+                continue;
+            }
+        }
+        if (type === 'CLOSED') continue;
+
+        const openRaw = entry.openingTime;
+        const closeRaw = entry.closingTime;
+        if (!openRaw || !closeRaw) continue;
+
+        const openMs = Date.parse(openRaw);
+        const closeMs = Date.parse(closeRaw);
+
+        if (!Number.isNaN(openMs) && !Number.isNaN(closeMs) && closeMs > openMs) {
+            // 1. Dentro de horario oficial (incluye cruces tras medianoche como 00:30/02:00)
+            if (nowMs >= openMs - PRE_OPEN_BUFFER_MINUTES * 60 * 1000 && nowMs <= closeMs) {
+                return { status: 'OPEN' };
+            }
+            // 2. Margen de gracia post-cierre (+90 min) para atracciones vaciando cola
+            if (nowMs > closeMs) {
+                const minutesSinceClose = (nowMs - closeMs) / 60000;
+                if (minutesSinceClose <= POST_CLOSE_GRACE_MINUTES) {
+                    if (latestClosedAgoMin === null || minutesSinceClose < latestClosedAgoMin) {
+                        latestClosedAgoMin = minutesSinceClose;
+                    }
+                }
+            }
+            // 3. Apertura futura hoy
+            if (entryDate === dateStr && openMs > nowMs) {
+                if (minActiveOpenMsToday === null || openMs < minActiveOpenMsToday) {
+                    minActiveOpenMsToday = openMs;
+                }
+            }
+        } else if (entryDate === dateStr && openRaw.length >= 5 && closeRaw.length >= 5) {
+            // Fallback para formatos simples HH:mm (ej. park_schedules legacy)
+            const open = openRaw.substring(0, 5);
+            const close = closeRaw.substring(0, 5);
+            const isOpen = close < open
+                ? (timeStr >= open || timeStr <= close)
+                : (timeStr >= open && timeStr <= close);
+            if (isOpen) return { status: 'OPEN' };
+            if (timeStr < open) {
+                return { status: 'BEFORE_OPEN' };
+            }
+        }
+    }
+
+    if (latestClosedAgoMin !== null) {
+        return { status: 'POST_CLOSE_GRACE', minutesSinceClose: Math.round(latestClosedAgoMin) };
+    }
+    if (minActiveOpenMsToday !== null) {
+        return { status: 'BEFORE_OPEN' };
+    }
+    if (hasTodayEntry || hasTodayExplicitClosed) {
+        return { status: 'CLOSED' };
+    }
+    return { status: 'UNKNOWN' };
+}
+
+/**
+ * Decide si una muestra en vivo debe grabarse replicando las políticas de `QueueTimesApi.kt`
+ * y `NotificationProcessor.kt`:
+ * - Inicio del día (BEFORE_OPEN / madrugada): estricto contra atracciones fantasma a 0 min (ej. Canoes 1/41).
+ * - Dentro del horario oficial (OPEN): siempre graba con normalidad.
+ * - Final del día (POST_CLOSE_GRACE +90m): flexible para colas vaciándose (>=2 operativas o >=1 con espera > 0).
+ * - Extensiones dinámicas / excepciones: Europa-Park (>10 operativas sin límite), PAM (>7 operativas)
+ *   y cualquier parque con apertura/extensión masiva real (>=max(5, 25%) con tiempos > 0).
+ */
+function shouldRecordParkTick(park, scheduleState, liveData) {
+    if (!liveData || liveData.openRides <= 0) return false;
+
+    const status = scheduleState?.status || 'UNKNOWN';
+    if (status === 'OPEN') return true;
+
+    const openRides = liveData.openRides;
+    const totalRides = liveData.totalRides || openRides;
+    const positiveWaitRides = liveData.positiveWaitRides || 0;
+
+    // Excepciones explícitas heredadas de QueueTimesApi.kt#isParkOpen
+    if (park.id === 'europapark' && openRides > 10) return true;
+    if (park.id === 'pam' && openRides > 7) return true;
+
+    // Margen post-cierre (+90 min) para atracciones agotando cola tras el cierre oficial
+    if (status === 'POST_CLOSE_GRACE') {
+        return openRides >= 2 || positiveWaitRides >= 1;
+    }
+
+    // Si el calendario no está disponible en la API, evitar al menos 1 atracción fantasma a 0 min
+    if (status === 'UNKNOWN') {
+        return openRides >= 2 || positiveWaitRides >= 1;
+    }
+
+    // BEFORE_OPEN o CLOSED (>90 min tras cierre): solo grabar si hay actividad masiva real (extensión o calendario obsoleto)
+    const strongOpenThreshold = Math.max(5, Math.ceil(totalRides * 0.25));
+    return openRides >= strongOpenThreshold && positiveWaitRides >= 2;
 }
 
 async function fetchLiveWaitTimes(park) {
@@ -391,6 +520,8 @@ async function fetchLiveWaitTimes(park) {
     const familyAvg = familyWaits.length > 0 ? Math.round(familyWaits.reduce((a, b) => a + b, 0) / familyWaits.length) : null;
     const waterAvg = waterWaits.length > 0 ? Math.round(waterWaits.reduce((a, b) => a + b, 0) / waterWaits.length) : null;
 
+    const positiveWaitRides = waitTimes.filter(w => w > 0).length;
+
     return {
         avgWait,
         minWait,
@@ -400,6 +531,7 @@ async function fetchLiveWaitTimes(park) {
         familyAvg,
         waterAvg,
         openRides: operatingRides.length,
+        positiveWaitRides,
         totalRides: totalCount,
         allRides
     };
@@ -452,6 +584,134 @@ function deduplicateRidesByKey(allRides) {
         }
     }
     return uniqueByKey;
+}
+
+function parseHHmmToMinutes(hhmm) {
+    if (typeof hhmm !== 'string' || hhmm.length < 5) return null;
+    const h = parseInt(hhmm.substring(0, 2), 10);
+    const m = parseInt(hhmm.substring(3, 5), 10);
+    if (!Number.isFinite(h) || !Number.isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) return null;
+    return h * 60 + m;
+}
+
+/**
+ * Resume la jornada de una atracción a partir de sus muestras compactas de hoy para el acumulado móvil de 30 días:
+ * - Cuenta tanto paradas confirmadas (`D`) como cierres temporales intradía (`O -> C -> O`).
+ * - Calcula minutos operativos (`om`) y minutos en parada (`dm`) ponderados por tiempo real dentro de la ventana activa.
+ */
+function summarizeRideDayFor30d(samples, intervalMinutes) {
+    if (!Array.isArray(samples) || samples.length === 0) return null;
+    const safeInterval = Math.max(1, Number(intervalMinutes) || 30);
+    const maxSegMin = Math.max(safeInterval, 30);
+
+    const parsed = samples
+        .map(s => ({ t: s?.t, s: String(s?.s || 'C').toUpperCase(), min: parseHHmmToMinutes(s?.t) }))
+        .filter(item => item.min !== null)
+        .sort((a, b) => a.min - b.min);
+
+    if (parsed.length === 0) return null;
+
+    const firstOpIdx = parsed.findIndex(p => p.s === 'O');
+    let lastOpIdx = -1;
+    for (let i = parsed.length - 1; i >= 0; i--) {
+        if (parsed[i].s === 'O') {
+            lastOpIdx = i;
+            break;
+        }
+    }
+
+    let stops = 0;
+    let idx = 0;
+    while (idx < parsed.length) {
+        const st = parsed[idx].s;
+        if (st === 'D') {
+            stops++;
+            while (idx < parsed.length && parsed[idx].s === 'D') idx++;
+        } else if (st === 'C') {
+            const startIdx = idx;
+            while (idx < parsed.length && parsed[idx].s === 'C') idx++;
+            const endIdx = idx - 1;
+            const hasOpBefore = firstOpIdx >= 0 && startIdx > firstOpIdx;
+            const hasOpAfter = lastOpIdx >= 0 && endIdx < lastOpIdx;
+            if (hasOpBefore && hasOpAfter) {
+                stops++;
+            }
+        } else {
+            idx++;
+        }
+    }
+
+    // Ventana activa: desde primera operación (o primer DOWN si nunca abrió) hasta última operación (o último DOWN)
+    let windowStart = firstOpIdx;
+    let windowEnd = lastOpIdx;
+    const firstDownIdx = parsed.findIndex(p => p.s === 'D');
+    let lastDownIdx = -1;
+    for (let i = parsed.length - 1; i >= 0; i--) {
+        if (parsed[i].s === 'D') {
+            lastDownIdx = i;
+            break;
+        }
+    }
+    if (firstDownIdx >= 0) {
+        windowStart = windowStart < 0 ? firstDownIdx : Math.min(windowStart, firstDownIdx);
+    }
+    if (lastDownIdx >= 0) {
+        windowEnd = windowEnd < 0 ? lastDownIdx : Math.max(windowEnd, lastDownIdx);
+    }
+    if (windowStart < 0 || windowEnd < windowStart) return null;
+
+    let opMin = 0;
+    let downMin = 0;
+    if (windowStart === windowEnd) {
+        const st = parsed[windowStart].s;
+        if (st === 'O') opMin = safeInterval;
+        else if (st === 'D') downMin = safeInterval;
+    } else {
+        for (let i = windowStart; i <= windowEnd; i++) {
+            const cur = parsed[i];
+            let seg = safeInterval;
+            if (i < windowEnd) {
+                const diff = parsed[i + 1].min - cur.min;
+                if (diff > 0) seg = Math.min(diff, maxSegMin);
+            }
+            if (cur.s === 'O') {
+                opMin += seg;
+            } else if (cur.s === 'D') {
+                downMin += seg;
+            } else if (cur.s === 'C' && firstOpIdx >= 0 && i > firstOpIdx && i < lastOpIdx) {
+                downMin += seg;
+            }
+        }
+    }
+
+    if (opMin <= 0 && downMin <= 0) return null;
+    return {
+        s: stops,
+        om: Math.round(opMin),
+        dm: Math.round(downMin)
+    };
+}
+
+function pruneH30Map(rawH30, refDateStr) {
+    const out = {};
+    if (!rawH30 || typeof rawH30 !== 'object') return out;
+    const refMs = Date.parse(`${refDateStr}T00:00:00Z`);
+    const maxAgeMs = 30 * 24 * 60 * 60 * 1000;
+
+    for (const [dKey, val] of Object.entries(rawH30)) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(dKey) || !val || typeof val !== 'object') continue;
+        const dMs = Date.parse(`${dKey}T00:00:00Z`);
+        if (Number.isNaN(dMs) || Number.isNaN(refMs)) continue;
+        const diffMs = refMs - dMs;
+        if (diffMs >= 0 && diffMs <= maxAgeMs) {
+            out[dKey] = {
+                s: Math.max(0, Math.round(Number(val.s) || 0)),
+                om: Math.max(0, Math.round(Number(val.om) || 0)),
+                dm: Math.max(0, Math.round(Number(val.dm) || 0))
+            };
+        }
+    }
+    return out;
 }
 
 /**
@@ -571,14 +831,34 @@ async function flushPerRideBatch(park, dateStr, ticks) {
             } else if (prevTracker?.entityId) {
                 trackerEntry.entityId = prevTracker.entityId;
             }
+            if (prevTracker?.h30 && typeof prevTracker.h30 === 'object') {
+                trackerEntry.h30 = prevTracker.h30;
+            }
             updatedTrackerRides[key] = trackerEntry;
         }
     });
 
+    const effectiveIntervalMinutes = SAMPLES_COUNT > 1 ? INTERVAL_MINUTES : 30;
+
+    // 3. Actualizar acumulado móvil propio de 30 días (`h30`) en el mismo tracker (0 escrituras extra)
+    for (const [key, trackerEntry] of Object.entries(updatedTrackerRides)) {
+        const prunedH30 = pruneH30Map(trackerEntry?.h30, dateStr);
+        const rideDailySamples = updatedDailyRides[key]?.samples;
+        const todaySummary = summarizeRideDayFor30d(rideDailySamples, effectiveIntervalMinutes);
+        if (todaySummary) {
+            prunedH30[dateStr] = todaySummary;
+        }
+        if (Object.keys(prunedH30).length > 0) {
+            trackerEntry.h30 = prunedH30;
+        } else {
+            delete trackerEntry.h30;
+        }
+    }
+
     const dailyPayload = {
         parkId: park.id,
         date: dateStr,
-        intervalMinutes: SAMPLES_COUNT > 1 ? INTERVAL_MINUTES : 30,
+        intervalMinutes: effectiveIntervalMinutes,
         lastUpdated: lastNowIso,
         rides: updatedDailyRides
     };
@@ -709,21 +989,29 @@ async function main() {
 
             await runWithConcurrency(parksToProcess, CONCURRENCY, async (park) => {
                 const { dateStr, timeStr, nowIso } = getParkLocalDateTime(park.timeZone);
+                const nowMs = Date.now();
 
-                const isScheduleOpen = await isParkScheduleOpen(park.id, dateStr, timeStr);
-                if (!isScheduleOpen) {
+                const [scheduleState, liveData] = await Promise.all([
+                    evaluateParkScheduleState(park, dateStr, timeStr, nowMs),
+                    fetchLiveWaitTimes(park)
+                ]);
+
+                if (!liveData || liveData.openRides === 0) {
                     if (tick === 1) {
-                        console.log(`[${park.id}] Cerrado según calendario oficial (${dateStr} ${timeStr})`);
+                        console.log(`[${park.id}] Sin atracciones operativas en este momento (${dateStr} ${timeStr}, horario=${scheduleState.status})`);
                     }
                     return;
                 }
 
-                const liveData = await fetchLiveWaitTimes(park);
-                if (!liveData || liveData.openRides === 0) {
+                if (!shouldRecordParkTick(park, scheduleState, liveData)) {
                     if (tick === 1) {
-                        console.log(`[${park.id}] Sin atracciones operativas en este momento (${dateStr} ${timeStr})`);
+                        console.log(`[${park.id}] Descartado fuera de horario (${dateStr} ${timeStr}, horario=${scheduleState.status}, open=${liveData.openRides}/${liveData.totalRides}, wait>0=${liveData.positiveWaitRides})`);
                     }
                     return;
+                }
+
+                if (tick === 1 && scheduleState.status !== 'OPEN') {
+                    console.log(`[${park.id}] Excepción activa fuera de horario oficial (${dateStr} ${timeStr}, horario=${scheduleState.status}, open=${liveData.openRides}/${liveData.totalRides}, wait>0=${liveData.positiveWaitRides})`);
                 }
 
                 openParksInTick++;

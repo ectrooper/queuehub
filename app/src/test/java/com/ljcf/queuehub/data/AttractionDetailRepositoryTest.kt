@@ -506,4 +506,114 @@ class AttractionDetailRepositoryTest {
         )
         assertEquals("01:00", extractTodayClosingTimeHHmm(schedule, "2026-12-26", "Europe/Madrid"))
     }
+
+    @Test
+    fun computeMergedReliability30d_warnerUsesOwnStopsAndAvailabilityWhenParkFanIsZero() {
+        val parkFan = Reliability30dSummary(daysTracked = 20, operatingDays = 20, totalDownCount = 0)
+        val tracker = RideStatusTrackerEntry(
+            canonicalKey = "batman gotham city escape",
+            recent30d = mapOf(
+                "2026-12-25" to DailyReliabilityEntry(stops = 1, operatingMinutes = 400, downMinutes = 20),
+                "2026-11-10" to DailyReliabilityEntry(stops = 9, operatingMinutes = 300, downMinutes = 100), // > 30d: se descarta
+            ),
+        )
+        val today = RideAvailabilitySummary(
+            operatingMinutesToday = 320,
+            unavailableMinutesToday = 40,
+            interruptionCount = 2,
+        )
+
+        val merged = computeMergedReliability30d(
+            parkFanReliability = parkFan,
+            trackerEntry = tracker,
+            todayAvailability = today,
+            todayDate = "2026-12-26",
+        )
+
+        assertNotNull(merged)
+        // 1 de ayer + 2 de hoy = 3 (se ignora el 2026-11-10 de hace >30d)
+        assertEquals(3, merged!!.totalDownCount)
+        // (400 + 320) / (420 + 360) = 720 / 780 = 92%
+        assertEquals(92, merged.availabilityPercentage)
+        assertEquals(20, merged.daysTracked)
+    }
+
+    @Test
+    fun computeMergedReliability30d_addsTodayLiveStopToParkFanWithoutDoubleCountingYesterday() {
+        val parkFan = Reliability30dSummary(daysTracked = 30, operatingDays = 30, totalDownCount = 5)
+        val tracker = RideStatusTrackerEntry(
+            canonicalKey = "big thunder mountain",
+            recent30d = mapOf(
+                "2026-12-26" to DailyReliabilityEntry(stops = 1, operatingMinutes = 300, downMinutes = 15),
+            ),
+        )
+        val today = RideAvailabilitySummary(
+            operatingMinutesToday = 300,
+            unavailableMinutesToday = 15,
+            interruptionCount = 1,
+        )
+
+        val mergedToday = computeMergedReliability30d(parkFan, tracker, today, "2026-12-26")
+        assertNotNull(mergedToday)
+        // 5 de días anteriores en park.fan + 1 de hoy = 6
+        assertEquals(6, mergedToday!!.totalDownCount)
+        // Con solo 1 día propio vs 6 paradas totales (5 de park.fan), no se muestra aún % parcial
+        assertNull(mergedToday.availabilityPercentage)
+
+        // Al día siguiente park.fan ya subió a 6 y hoy tiene 0 paradas -> sigue en 6 (sin duplicar)
+        val parkFanNextDay = Reliability30dSummary(daysTracked = 30, operatingDays = 30, totalDownCount = 6)
+        val todayZero = RideAvailabilitySummary(
+            operatingMinutesToday = 180,
+            unavailableMinutesToday = 0,
+            interruptionCount = 0,
+        )
+        val mergedNextDay = computeMergedReliability30d(parkFanNextDay, tracker, todayZero, "2026-12-27")
+        assertEquals(6, mergedNextDay!!.totalDownCount)
+        assertNull(mergedNextDay.availabilityPercentage)
+    }
+
+    @Test
+    fun computeMergedReliability30d_neverShows100PercentWhenParkFanHasHistoricalOutages() {
+        // Caso real Indiana Jones (DLP): 33 paradas en 30d en park.fan, 0 paradas hoy (100% hoy)
+        val parkFan = Reliability30dSummary(daysTracked = 30, operatingDays = 30, totalDownCount = 33)
+        val today = RideAvailabilitySummary(
+            operatingMinutesToday = 540,
+            unavailableMinutesToday = 0,
+            interruptionCount = 0,
+        )
+
+        val merged = computeMergedReliability30d(
+            parkFanReliability = parkFan,
+            trackerEntry = null,
+            todayAvailability = today,
+            todayDate = "2026-12-26",
+        )
+
+        assertNotNull(merged)
+        assertEquals(33, merged!!.totalDownCount)
+        assertNull(merged.availabilityPercentage)
+    }
+
+    @Test
+    fun parseStatusTrackerDocument_parsesRollingH30Entries() {
+        val raw = mapOf<String, Any>(
+            "rides" to mapOf(
+                "batman gotham city escape" to mapOf(
+                    "name" to "Batman Gotham City Escape",
+                    "currentStatus" to "O",
+                    "h30" to mapOf(
+                        "2026-12-26" to mapOf("s" to 2L, "om" to 320L, "dm" to 40L),
+                    ),
+                ),
+            ),
+        )
+        val parsed = parseStatusTrackerDocument(raw)
+        val entry = parsed["batman gotham city escape"]
+        assertNotNull(entry)
+        val day = entry!!.recent30d["2026-12-26"]
+        assertNotNull(day)
+        assertEquals(2, day!!.stops)
+        assertEquals(320, day.operatingMinutes)
+        assertEquals(40, day.downMinutes)
+    }
 }

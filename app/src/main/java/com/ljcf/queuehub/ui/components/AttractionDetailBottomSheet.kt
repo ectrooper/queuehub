@@ -165,6 +165,7 @@ private val GoldAccent = Color(0xFFFFD54F)
 private val CyanAccent = Color(0xFF4DD0E1)
 private val GreenOk = Color(0xFF66BB6A)
 private val AmberWarn = Color(0xFFFFCA68)
+private val TempClosureCoral = Color(0xFFFF7043)
 private val RedDown = Color(0xFFEF5350)
 private val RedDownText = Color(0xFFFF8A80)
 private val SlateClosed = Color(0xFFB0BEC5)
@@ -400,14 +401,15 @@ internal fun AttractionDetailSheetContent(
             }
 
             // 4. Evolución de hoy y Disponibilidad
+            val resolvedReliability30d = bundle.mergedReliability30d ?: bundle.parkFanStats?.reliability30d
             val hasAvailabilityCard = bundle.availability.hasChartData() ||
                 localForecastPoints.isNotEmpty() ||
-                (bundle.parkFanStats?.reliability30d?.hasMeaningfulData() == true)
+                (resolvedReliability30d?.hasMeaningfulData() == true)
             if (hasAvailabilityCard) {
                 AvailabilityAndChartCard(
                     availability = bundle.availability,
                     forecastPoints = localForecastPoints,
-                    reliability30d = bundle.parkFanStats?.reliability30d,
+                    reliability30d = resolvedReliability30d,
                     currentLang = currentLang,
                 )
             }
@@ -1368,7 +1370,7 @@ private fun AvailabilityAndChartCard(
                     ChartLegendDot(color = RedDown, label = tr("RIDE_DETAIL_LEGEND_DOWN", currentLang))
                 }
                 if (availability.intervals.any { it.type == RideAvailabilityIssueType.TEMP_CLOSURE }) {
-                    ChartLegendDot(color = AmberWarn, label = tr("RIDE_DETAIL_LEGEND_TEMP_CLOSED", currentLang))
+                    ChartLegendDot(color = TempClosureCoral, label = tr("RIDE_DETAIL_LEGEND_TEMP_CLOSED", currentLang))
                 }
             }
         }
@@ -1381,7 +1383,7 @@ private fun AvailabilityAndChartCard(
             ) {
                 availability.intervals.forEach { interval ->
                     val isDown = interval.type == RideAvailabilityIssueType.CONFIRMED_DOWN
-                    val badgeColor = if (isDown) RedDown else AmberWarn
+                    val badgeColor = if (isDown) RedDown else TempClosureCoral
                     val label = tr(
                         if (isDown) "RIDE_DETAIL_INCIDENT_CONFIRMED" else "RIDE_DETAIL_INCIDENT_TEMP_CLOSURE",
                         currentLang,
@@ -1438,7 +1440,7 @@ private fun AvailabilityAndChartCard(
             }
         }
 
-        // Fiabilidad 30 días (park.fan)
+        // Fiabilidad 30 días (fusión Queue Hub + park.fan)
         if (reliability30d != null && reliability30d.hasMeaningfulData()) {
             HorizontalDivider(color = CardBorderColor)
             Row(
@@ -1451,8 +1453,18 @@ private fun AvailabilityAndChartCard(
                     tint = TextMuted,
                     modifier = Modifier.size(14.dp),
                 )
+                val reliabilityText = reliability30d.availabilityPercentage?.let { pct ->
+                    safeFormat(
+                        tr("RIDE_DETAIL_RELIABILITY_30D_WITH_AVAIL", currentLang),
+                        reliability30d.totalDownCount,
+                        pct,
+                    )
+                } ?: safeFormat(
+                    tr("RIDE_DETAIL_RELIABILITY_30D", currentLang),
+                    reliability30d.totalDownCount,
+                )
                 Text(
-                    text = safeFormat(tr("RIDE_DETAIL_RELIABILITY_30D", currentLang), reliability30d.totalDownCount),
+                    text = reliabilityText,
                     fontFamily = Outfit,
                     fontWeight = FontWeight.Normal,
                     fontSize = 12.sp,
@@ -1564,12 +1576,21 @@ private fun RideWaitEvolutionChart(
         }
     }
 
-    val allMinutes = remember(parsedSamples, parsedIntervals, forecastPoints) {
+    val visibleMinutes = remember(parsedSamples, parsedIntervals, forecastPoints) {
         buildList {
-            parsedSamples.forEach { add(it.first) }
+            parsedSamples.forEach { (minute, sample) ->
+                if ((sample.status == RideSampleStatus.OPERATING && sample.waitTime != null) ||
+                    sample.status == RideSampleStatus.DOWN
+                ) {
+                    add(minute)
+                }
+            }
             parsedIntervals.forEach { add(it.first); add(it.second) }
             forecastPoints.forEach { add(it.minutesOfDay) }
         }
+    }
+    val allMinutes = remember(visibleMinutes, parsedSamples) {
+        visibleMinutes.ifEmpty { parsedSamples.map { it.first } }
     }
     if (allMinutes.isEmpty()) return
 
@@ -1714,22 +1735,22 @@ private fun RideWaitEvolutionChart(
                     )
                 }
 
-                // 2. Bandas verticales de disponibilidad (Parada = rojo, Cierre temporal = ámbar)
+                // 2. Bandas verticales de disponibilidad (Parada = rojo, Cierre temporal = naranja coral)
                 parsedIntervals.forEach { (startMin, endMin, interval) ->
                     val x1 = xFor(startMin)
                     val x2 = maxOf(xFor(endMin), x1 + 6.dp.toPx()).coerceAtMost(w)
                     val bandColor = if (interval.type == RideAvailabilityIssueType.CONFIRMED_DOWN) {
                         RedDown
                     } else {
-                        AmberWarn
+                        TempClosureCoral
                     }
                     drawRect(
-                        color = bandColor.copy(alpha = 0.22f),
+                        color = bandColor.copy(alpha = 0.24f),
                         topLeft = Offset(x1, 0f),
                         size = Size(x2 - x1, h),
                     )
                     drawRect(
-                        color = bandColor.copy(alpha = 0.85f),
+                        color = bandColor.copy(alpha = 0.90f),
                         topLeft = Offset(x1, 0f),
                         size = Size(x2 - x1, 3.dp.toPx()),
                     )

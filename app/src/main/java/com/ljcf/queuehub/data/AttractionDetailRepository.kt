@@ -118,12 +118,20 @@ class AttractionDetailRepository(
             parkClosingTimeHHmm = parkClosingTimeHHmm,
         )
 
+        val mergedReliability30d = computeMergedReliability30d(
+            parkFanReliability = matchedStats?.reliability30d,
+            trackerEntry = matchedTracker,
+            todayAvailability = availability,
+            todayDate = todayDate,
+        )
+
         AttractionDetailBundle(
             specs = matchedSpecs,
             specsAttribution = specsDoc?.attribution,
             parkFanStats = matchedStats,
             availability = availability,
             trackerEntry = matchedTracker,
+            mergedReliability30d = mergedReliability30d,
             parkTodayDate = todayDate,
             isLoading = false,
         )
@@ -608,7 +616,7 @@ fun computeAvailabilitySummary(
     }
 
     // Disponibilidad ponderada por tiempo real entre muestras (evita distorsiones al mezclar 30m + 5m + vivo)
-    val availabilityPct = computeTimeWeightedAvailabilityPct(
+    val weightedWindow = computeTimeWeightedAvailabilityWindow(
         sorted = sorted,
         windowStart = windowStart,
         windowEnd = windowEnd,
@@ -640,7 +648,9 @@ fun computeAvailabilitySummary(
         maxWaitTimeToday = maxWaitTime,
         operatingSamplesCount = operatingCount,
         activeWindowSamplesCount = activeWindowCount,
-        availabilityPercentage = availabilityPct,
+        operatingMinutesToday = weightedWindow?.operatingMinutes ?: 0,
+        unavailableMinutesToday = weightedWindow?.unavailableMinutes ?: 0,
+        availabilityPercentage = weightedWindow?.availabilityPct,
         confirmedDownMinutes = confirmedDownMinutes,
         tempClosureMinutes = tempClosureMinutes,
         interruptionCount = intervals.size,
@@ -650,14 +660,20 @@ fun computeAvailabilitySummary(
     )
 }
 
-private fun computeTimeWeightedAvailabilityPct(
+private data class TimeWeightedAvailabilityWindow(
+    val operatingMinutes: Int,
+    val unavailableMinutes: Int,
+    val availabilityPct: Int,
+)
+
+private fun computeTimeWeightedAvailabilityWindow(
     sorted: List<RideDailySample>,
     windowStart: Int,
     windowEnd: Int,
     safeInterval: Int,
     nowMin: Int?,
     hasOngoingTail: Boolean,
-): Int? {
+): TimeWeightedAvailabilityWindow? {
     if (windowStart < 0 || windowEnd < windowStart || windowEnd >= sorted.size) return null
 
     val maxSegmentMinutes = maxOf(safeInterval, 30)
@@ -696,7 +712,117 @@ private fun computeTimeWeightedAvailabilityPct(
     }
 
     if (totalActiveMinutes <= 0) return null
-    return ((operatingMinutes * 100.0) / totalActiveMinutes).toInt().coerceIn(0, 100)
+    val unavailableMinutes = (totalActiveMinutes - operatingMinutes).coerceAtLeast(0)
+    val pct = ((operatingMinutes * 100.0) / totalActiveMinutes).toInt().coerceIn(0, 100)
+    return TimeWeightedAvailabilityWindow(
+        operatingMinutes = operatingMinutes,
+        unavailableMinutes = unavailableMinutes,
+        availabilityPct = pct,
+    )
+}
+
+/**
+ * Fusiona la fiabilidad histórica de `park.fan` con nuestro acumulado propio de 30 días (`h30` del tracker)
+ * y el resumen en vivo de hoy (incluyendo cierres temporales `O -> C -> O` de parques como Parque Warner
+ * que `park.fan` reporta como 0).
+ */
+fun computeMergedReliability30d(
+    parkFanReliability: Reliability30dSummary?,
+    trackerEntry: RideStatusTrackerEntry?,
+    todayAvailability: RideAvailabilitySummary,
+    todayDate: String,
+): Reliability30dSummary? {
+    val rolling = LinkedHashMap<String, DailyReliabilityEntry>()
+    val todayEpochDay = parseIsoDateToEpochDay(todayDate)
+
+    trackerEntry?.recent30d?.forEach { (dKey, entry) ->
+        val dEpoch = parseIsoDateToEpochDay(dKey)
+        val isWithin30d = if (todayEpochDay != null && dEpoch != null) {
+            val diff = todayEpochDay - dEpoch
+            diff in 0L..30L
+        } else {
+            true
+        }
+        if (isWithin30d && (entry.operatingMinutes > 0 || entry.downMinutes > 0 || entry.stops > 0)) {
+            rolling[dKey] = entry
+        }
+    }
+
+    val hasLiveActivityToday = todayDate.isNotBlank() && (
+        todayAvailability.operatingMinutesToday > 0 ||
+            todayAvailability.unavailableMinutesToday > 0 ||
+            todayAvailability.interruptionCount > 0
+        )
+    val liveTodayStops = if (hasLiveActivityToday) todayAvailability.interruptionCount else 0
+
+    if (hasLiveActivityToday) {
+        val existingToday = rolling[todayDate]
+        rolling[todayDate] = DailyReliabilityEntry(
+            stops = maxOf(existingToday?.stops ?: 0, liveTodayStops),
+            operatingMinutes = maxOf(existingToday?.operatingMinutes ?: 0, todayAvailability.operatingMinutesToday),
+            downMinutes = maxOf(existingToday?.downMinutes ?: 0, todayAvailability.unavailableMinutesToday),
+        )
+    }
+
+    val ownDays = rolling.size
+    if (ownDays == 0) {
+        return parkFanReliability?.takeIf { it.hasMeaningfulData() }
+    }
+
+    val ownStops = rolling.values.sumOf { it.stops }
+    val ownOpMin = rolling.values.sumOf { it.operatingMinutes }
+    val ownDownMin = rolling.values.sumOf { it.downMinutes }
+    val rawOwnAvailPct = if (ownOpMin + ownDownMin > 0) {
+        ((ownOpMin * 100.0) / (ownOpMin + ownDownMin)).toInt().coerceIn(0, 100)
+    } else {
+        null
+    }
+
+    val pfDown = parkFanReliability?.totalDownCount ?: 0
+    // park.fan solo cubre días cerrados anteriores (nunca incluye hoy), así que durante los primeros
+    // 28 días propios sumamos hoy al dato de park.fan sin duplicar días pasados.
+    val mergedStops = if (ownDays >= 28) {
+        maxOf(ownStops, pfDown)
+    } else {
+        maxOf(ownStops, pfDown + liveTodayStops)
+    }
+
+    // Solo mostrar el % de disponibilidad 30d cuando nuestra base propia es coherente con `mergedStops`:
+    // - Evita contradicciones tipo "33 paradas · 100% disponibilidad" cuando park.fan aporta 33 paradas
+    //   de 30 días pero Queue Hub aún solo ha monitorizado 1 día con 0 paradas.
+    // - Si hay paradas registradas (`mergedStops > 0`), nunca mostrar 100% (tope 99% si hubo downMin > 0).
+    val coherentAvailPct = when {
+        rawOwnAvailPct == null -> null
+        mergedStops > 0 && ownDownMin <= 0 -> null
+        mergedStops > 0 && (ownStops >= mergedStops || ownDays >= 7) -> rawOwnAvailPct.coerceAtMost(99)
+        mergedStops == 0 && ownDays >= 3 -> rawOwnAvailPct
+        else -> null
+    }
+
+    val mergedDaysTracked = maxOf(ownDays, parkFanReliability?.daysTracked ?: 0)
+    val mergedOperatingDays = maxOf(ownDays, parkFanReliability?.operatingDays ?: 0)
+
+    return Reliability30dSummary(
+        daysTracked = mergedDaysTracked,
+        operatingDays = mergedOperatingDays,
+        totalDownCount = mergedStops,
+        availabilityPercentage = coherentAvailPct,
+        isLiveMerged = true,
+    ).takeIf { it.hasMeaningfulData() }
+}
+
+private fun parseIsoDateToEpochDay(dateStr: String): Long? {
+    if (dateStr.length < 10) return null
+    return try {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+            isLenient = false
+        }
+        val d = sdf.parse(dateStr.substring(0, 10)) ?: return null
+        d.time / 86_400_000L
+    } catch (_: Exception) {
+        null
+    }
 }
 
 private fun computeWaitTrend(
@@ -1099,6 +1225,30 @@ fun parseStatusTrackerDocument(raw: Map<String, Any>): Map<String, RideStatusTra
         val key = normalizeRideKey(rawKey).ifEmpty { normalizeRideKey(m["name"] as? String ?: "") }
         if (key.isEmpty()) continue
 
+        val rawH30 = m["h30"] as? Map<String, Any>
+        val parsedH30 = if (rawH30 != null) {
+            buildMap {
+                for ((dateKey, dayVal) in rawH30) {
+                    val dm = dayVal as? Map<String, Any> ?: continue
+                    val stops = (dm["s"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
+                    val opMin = (dm["om"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
+                    val downMin = (dm["dm"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
+                    if (opMin > 0 || downMin > 0 || stops > 0) {
+                        put(
+                            dateKey,
+                            DailyReliabilityEntry(
+                                stops = stops,
+                                operatingMinutes = opMin,
+                                downMinutes = downMin,
+                            ),
+                        )
+                    }
+                }
+            }
+        } else {
+            emptyMap()
+        }
+
         result[key] = RideStatusTrackerEntry(
             canonicalKey = key,
             entityId = m["entityId"] as? String,
@@ -1110,6 +1260,7 @@ fun parseStatusTrackerDocument(raw: Map<String, Any>): Map<String, RideStatusTra
             lastOperatingDate = m["lastOperatingDate"] as? String,
             lastOperatingTime = m["lastOperatingTime"] as? String,
             observedTransition = (m["observedTransition"] as? Boolean) ?: false,
+            recent30d = parsedH30,
         )
     }
     return result
