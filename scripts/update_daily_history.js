@@ -3,7 +3,7 @@ const admin = require('firebase-admin');
 // Argumentos CLI opcionales:
 //   --dry-run        Simulación sin escribir en Firestore
 //   --park=<id>      Filtrar un único parque (ej: --park=warner)
-//   --samples=<N>    Número de capturas en memoria antes de volcar Capa 3 (defecto: 6)
+//   --samples=<N>    Número de capturas en memoria antes de volcar Capa 3 (defecto: 3)
 //   --interval=<M>   Minutos entre capturas (defecto: 5)
 const args = process.argv.slice(2);
 const DRY_RUN = args.includes('--dry-run');
@@ -13,15 +13,15 @@ const PARK_FILTER = (() => {
 })();
 const SAMPLES_COUNT = (() => {
     const arg = args.find(a => a.startsWith('--samples='));
-    const parsed = arg ? parseInt(arg.split('=')[1], 10) : 6;
-    return Number.isFinite(parsed) && parsed >= 1 ? Math.min(parsed, 12) : 6;
+    const parsed = arg ? parseInt(arg.split('=')[1], 10) : 3;
+    return Number.isFinite(parsed) && parsed >= 1 ? Math.min(parsed, 12) : 3;
 })();
 const INTERVAL_MINUTES = (() => {
     const arg = args.find(a => a.startsWith('--interval='));
     const parsed = arg ? parseInt(arg.split('=')[1], 10) : 5;
     return Number.isFinite(parsed) && parsed >= 1 ? Math.min(parsed, 30) : 5;
 })();
-const MAX_BATCH_RUNTIME_MS = 26 * 60 * 1000; // Margen seguro para no solaparse con el cron de 30 min
+const MAX_BATCH_RUNTIME_MS = Math.min(26, Math.max(12, SAMPLES_COUNT * INTERVAL_MINUTES - 2)) * 60 * 1000;
 const WAIT_DELTA_SAVE_THRESHOLD = 5;
 
 function sleep(ms) {

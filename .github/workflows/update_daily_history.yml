@@ -1,8 +1,8 @@
 name: Update Daily Wait Time History
 
 on:
-  # Disparado cada 30 min por cron-job.org vía repository_dispatch.
-  # Internamente ejecuta 6 capturas cada 5 min en memoria y vuelca 1 sola escritura en Firestore.
+  # Disparado cada 15 min por cron-job.org vía workflow_dispatch (o repository_dispatch).
+  # Internamente ejecuta 3 capturas cada 5 min en memoria y vuelca 1 sola escritura en Firestore.
   workflow_dispatch:
     inputs:
       park:
@@ -15,9 +15,9 @@ on:
         type: boolean
         default: false
       samples:
-        description: 'Número de capturas en el lote (6 = lote completo de 30 min, 1 = prueba rápida)'
+        description: 'Número de capturas en el lote (3 = bloque de 15 min, 1 = prueba rápida)'
         required: false
-        default: '6'
+        default: '3'
       interval:
         description: 'Minutos entre capturas (defecto: 5)'
         required: false
@@ -32,7 +32,7 @@ concurrency:
 jobs:
   update-daily-history:
     runs-on: ubuntu-latest
-    timeout-minutes: 29
+    timeout-minutes: 14
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -60,7 +60,7 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           INPUT_PARK: ${{ inputs.park }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
-          INPUT_SAMPLES: ${{ github.event_name == 'workflow_dispatch' && inputs.samples || '6' }}
+          INPUT_SAMPLES: ${{ github.event_name == 'workflow_dispatch' && inputs.samples || '3' }}
           INPUT_INTERVAL: ${{ github.event_name == 'workflow_dispatch' && inputs.interval || '5' }}
         run: |
           ARGS="--samples=$INPUT_SAMPLES --interval=$INPUT_INTERVAL"

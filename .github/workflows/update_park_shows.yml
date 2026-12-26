@@ -2,8 +2,9 @@ name: Update Official Park Shows
 
 on:
   schedule:
-    # Se ejecuta todos los días a las 04:00 AM UTC
+    # Se ejecuta 2 veces al día: 04:00 UTC (Europa) y 13:00 UTC (EE. UU. + cambios de mañana en Europa)
     - cron: '0 4 * * *'
+    - cron: '0 13 * * *'
   workflow_dispatch:
     # Permite ejecutar el flujo manualmente desde GitHub Actions
 
