@@ -2892,6 +2892,7 @@ interface QueueTimesApi {
             try {
                 // Cliente ligero para las peticiones DNS con timeout corto (3s) para saltar rápido entre proveedores
                 val bootstrapClient = OkHttpClient.Builder()
+                    .fastFallback(true)
                     .connectTimeout(3, TimeUnit.SECONDS)
                     .readTimeout(3, TimeUnit.SECONDS)
                     .writeTimeout(3, TimeUnit.SECONDS)
@@ -2904,10 +2905,12 @@ interface QueueTimesApi {
                     .bootstrapDnsHosts(
                         listOf(
                             InetAddress.getByName("94.140.14.14"),
-                            InetAddress.getByName("94.140.15.15")
+                            InetAddress.getByName("94.140.15.15"),
+                            InetAddress.getByName("2a10:50c0::ad1:ff"),
+                            InetAddress.getByName("2a10:50c0::ad2:ff")
                         )
                     )
-                    .includeIPv6(includeIPv6 = false)
+                    .includeIPv6(includeIPv6 = true)
                     .build()
 
                 // 2. Google DNS (Alta disponibilidad, raramente bloqueado)
@@ -2917,10 +2920,12 @@ interface QueueTimesApi {
                     .bootstrapDnsHosts(
                         listOf(
                             InetAddress.getByName("8.8.8.8"),
-                            InetAddress.getByName("8.8.4.4")
+                            InetAddress.getByName("8.8.4.4"),
+                            InetAddress.getByName("2001:4860:4860::8888"),
+                            InetAddress.getByName("2001:4860:4860::8844")
                         )
                     )
-                    .includeIPv6(includeIPv6 = false)
+                    .includeIPv6(includeIPv6 = true)
                     .build()
 
                 // 3. Cloudflare DNS (Excelente rendimiento)
@@ -2930,16 +2935,19 @@ interface QueueTimesApi {
                     .bootstrapDnsHosts(
                         listOf(
                             InetAddress.getByName("1.1.1.1"),
-                            InetAddress.getByName("1.0.0.1")
+                            InetAddress.getByName("1.0.0.1"),
+                            InetAddress.getByName("2606:4700:4700::1111"),
+                            InetAddress.getByName("2606:4700:4700::1001")
                         )
                     )
-                    .includeIPv6(includeIPv6 = false)
+                    .includeIPv6(includeIPv6 = true)
                     .build()
 
                 // Combinación en cascada: intenta AdGuard -> Google -> Cloudflare -> Sistema
                 val fallbackDns = FallbackDns(listOf(adGuardDns, googleDns, cloudflareDns))
 
                 OkHttpClient.Builder()
+                    .fastFallback(true)
                     .dns(fallbackDns)
                     .addInterceptor { chain ->
                         val request = chain.request().newBuilder()

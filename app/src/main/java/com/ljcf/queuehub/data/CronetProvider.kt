@@ -36,6 +36,10 @@ object CronetProvider {
             cronetEngine = CronetEngine.Builder(context)
                 .enableQuic(true)
                 .enableHttp2(true)
+                .addQuicHint("api.themeparks.wiki", 443, 443)
+                .addQuicHint("queue-times.com", 443, 443)
+                .addQuicHint("firestore.googleapis.com", 443, 443)
+                .addQuicHint("maps.googleapis.com", 443, 443)
                 .setStoragePath(cacheDir.absolutePath)
                 .enableHttpCache(CronetEngine.Builder.HTTP_CACHE_DISK, 10 * 1024 * 1024L) // 10MB caché
                 .build()
