@@ -61,6 +61,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -98,6 +99,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -4256,13 +4258,92 @@ fun DeveloperSettingsContent(
                         }
                     }
                 } else {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(text = TranslationProvider.translate("TAB_CREDITS", currentLang), color = Color(0xFFFFD54F), fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp), textAlign = TextAlign.Center)
-                        Text(text = TranslationProvider.translate("CREDITS_BODY", currentLang), color = Color(0xFFE6E1E5), fontSize = 14.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
+                    val uriHandler = LocalUriHandler.current
+                    val creditSources = remember {
+                        listOf(
+                            CreditSourceItem("themeparks.wiki", "https://themeparks.wiki", "CREDITS_DESC_THEMEPARKS"),
+                            CreditSourceItem("park.fan", "https://park.fan", "CREDITS_DESC_PARKFAN"),
+                            CreditSourceItem("coasterpedia.net", "https://coasterpedia.net", "CREDITS_DESC_COASTERPEDIA"),
+                            CreditSourceItem("wikidata.org", "https://www.wikidata.org", "CREDITS_DESC_WIKIDATA"),
+                            CreditSourceItem("commons.wikimedia.org", "https://commons.wikimedia.org", "CREDITS_DESC_COMMONS"),
+                            CreditSourceItem("open-meteo.com", "https://open-meteo.com", "CREDITS_DESC_OPENMETEO"),
+                            CreditSourceItem("openstreetmap.org", "https://www.openstreetmap.org", "CREDITS_DESC_OSM"),
+                            CreditSourceItem("AdGuard DNS", "https://adguard-dns.io", "CREDITS_DESC_ADGUARD")
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = TranslationProvider.translate("TAB_CREDITS", currentLang),
+                            color = Color(0xFFFFD54F),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                            textAlign = TextAlign.Center
+                        )
+                        creditSources.forEach { source ->
+                            CreditLinkCard(
+                                domain = source.domain,
+                                description = TranslationProvider.translate(source.descriptionKey, currentLang),
+                                onClick = { runCatching { uriHandler.openUri(source.url) } }
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+private data class CreditSourceItem(
+    val domain: String,
+    val url: String,
+    val descriptionKey: String
+)
+
+@Composable
+private fun CreditLinkCard(
+    domain: String,
+    description: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = domain,
+                color = Color(0xFFFFD54F),
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = description,
+                color = Color(0xFFE6E1E5).copy(alpha = 0.85f),
+                fontSize = 12.sp,
+                lineHeight = 16.sp
+            )
+        }
+        Spacer(modifier = Modifier.width(10.dp))
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+            contentDescription = domain,
+            tint = Color(0xFFFFD54F).copy(alpha = 0.8f),
+            modifier = Modifier.size(16.dp)
+        )
     }
 }
 

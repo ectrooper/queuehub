@@ -78,10 +78,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -484,7 +490,37 @@ fun ParkScheduleCalendarView(
                         }
                         Spacer(modifier = Modifier.height(12.dp))
                         Column(modifier = Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp)).padding(16.dp)) {
-                            Text(text = TranslationProvider.translate("CROWD_INFO_BODY", currentLang), color = Color(0xFFE6E1E5), fontSize = 13.sp, lineHeight = 18.sp)
+                            val crowdInfoRaw = TranslationProvider.translate("CROWD_INFO_BODY", currentLang)
+                            val parkFanLinkStyles = remember {
+                                TextLinkStyles(
+                                    style = SpanStyle(
+                                        color = Color(0xFFFFD54F),
+                                        fontWeight = FontWeight.Bold,
+                                        textDecoration = TextDecoration.Underline
+                                    ),
+                                    pressedStyle = SpanStyle(
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        textDecoration = TextDecoration.Underline
+                                    )
+                                )
+                            }
+                            val crowdInfoAnnotated = remember(crowdInfoRaw, parkFanLinkStyles) {
+                                buildAnnotatedString {
+                                    val token = "park.fan"
+                                    val idx = crowdInfoRaw.indexOf(token, ignoreCase = true)
+                                    if (idx >= 0) {
+                                        append(crowdInfoRaw.substring(0, idx))
+                                        withLink(LinkAnnotation.Url(url = "https://park.fan", styles = parkFanLinkStyles)) {
+                                            append(crowdInfoRaw.substring(idx, idx + token.length))
+                                        }
+                                        append(crowdInfoRaw.substring(idx + token.length))
+                                    } else {
+                                        append(crowdInfoRaw)
+                                    }
+                                }
+                            }
+                            Text(text = crowdInfoAnnotated, color = Color(0xFFE6E1E5), fontSize = 13.sp, lineHeight = 18.sp)
                         }
                         Spacer(modifier = Modifier.height(20.dp))
                         Button(
