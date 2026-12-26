@@ -508,8 +508,25 @@ class AttractionDetailRepositoryTest {
     }
 
     @Test
-    fun computeMergedReliability30d_warnerUsesOwnStopsAndAvailabilityWhenParkFanIsZero() {
+    fun computeMergedReliability30d_warnerHidesOnDay1AndShowsRealWindowDaysFromDay2() {
         val parkFan = Reliability30dSummary(daysTracked = 20, operatingDays = 20, totalDownCount = 0)
+        val today = RideAvailabilitySummary(
+            operatingMinutesToday = 320,
+            unavailableMinutesToday = 40,
+            interruptionCount = 2,
+        )
+
+        // Día 1 en parque donde park.fan no reporta DOWN -> se oculta (no finge "Últimos 30 días")
+        val day1Only = computeMergedReliability30d(
+            parkFanReliability = parkFan,
+            trackerEntry = null,
+            todayAvailability = today,
+            todayDate = "2026-12-26",
+            parkReportsDownInParkFan = false,
+        )
+        assertNull(day1Only)
+
+        // Día 2+ -> muestra exactamente la ventana real acumulada (windowDays = 2) + % real
         val tracker = RideStatusTrackerEntry(
             canonicalKey = "batman gotham city escape",
             recent30d = mapOf(
@@ -517,25 +534,21 @@ class AttractionDetailRepositoryTest {
                 "2026-11-10" to DailyReliabilityEntry(stops = 9, operatingMinutes = 300, downMinutes = 100), // > 30d: se descarta
             ),
         )
-        val today = RideAvailabilitySummary(
-            operatingMinutesToday = 320,
-            unavailableMinutesToday = 40,
-            interruptionCount = 2,
-        )
-
         val merged = computeMergedReliability30d(
             parkFanReliability = parkFan,
             trackerEntry = tracker,
             todayAvailability = today,
             todayDate = "2026-12-26",
+            parkReportsDownInParkFan = false,
         )
 
         assertNotNull(merged)
+        assertEquals(2, merged!!.windowDays)
         // 1 de ayer + 2 de hoy = 3 (se ignora el 2026-11-10 de hace >30d)
-        assertEquals(3, merged!!.totalDownCount)
+        assertEquals(3, merged.totalDownCount)
         // (400 + 320) / (420 + 360) = 720 / 780 = 92%
         assertEquals(92, merged.availabilityPercentage)
-        assertEquals(20, merged.daysTracked)
+        assertEquals(2, merged.daysTracked)
     }
 
     @Test

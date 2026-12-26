@@ -118,11 +118,13 @@ class AttractionDetailRepository(
             parkClosingTimeHHmm = parkClosingTimeHHmm,
         )
 
+        val parkReportsDownInParkFan = statsMap.values.any { (it.reliability30d?.totalDownCount ?: 0) > 0 }
         val mergedReliability30d = computeMergedReliability30d(
             parkFanReliability = matchedStats?.reliability30d,
             trackerEntry = matchedTracker,
             todayAvailability = availability,
             todayDate = todayDate,
+            parkReportsDownInParkFan = parkReportsDownInParkFan,
         )
 
         AttractionDetailBundle(
@@ -731,6 +733,7 @@ fun computeMergedReliability30d(
     trackerEntry: RideStatusTrackerEntry?,
     todayAvailability: RideAvailabilitySummary,
     todayDate: String,
+    parkReportsDownInParkFan: Boolean = true,
 ): Reliability30dSummary? {
     val rolling = LinkedHashMap<String, DailyReliabilityEntry>()
     val todayEpochDay = parseIsoDateToEpochDay(todayDate)
@@ -766,6 +769,7 @@ fun computeMergedReliability30d(
 
     val ownDays = rolling.size
     if (ownDays == 0) {
+        if (!parkReportsDownInParkFan) return null
         return parkFanReliability?.takeIf { it.hasMeaningfulData() }
     }
 
@@ -776,6 +780,27 @@ fun computeMergedReliability30d(
         ((ownOpMin * 100.0) / (ownOpMin + ownDownMin)).toInt().coerceIn(0, 100)
     } else {
         null
+    }
+
+    // Si park.fan no reporta DOWN en este parque (ej. Parque Warner, PortAventura, Ferrari Land),
+    // usamos exclusivamente nuestra ventana propia real (ocultando en día 1 para no duplicar hoy
+    // ni fingir "Últimos 30 días", y mostrando "Últimos N días" reales del día 2 al 30).
+    if (!parkReportsDownInParkFan) {
+        if (ownDays < 2) return null
+        val availPct = when {
+            rawOwnAvailPct == null -> null
+            ownStops > 0 && ownDownMin <= 0 -> null
+            ownStops > 0 -> rawOwnAvailPct.coerceAtMost(99)
+            else -> rawOwnAvailPct
+        }
+        return Reliability30dSummary(
+            daysTracked = ownDays,
+            operatingDays = ownDays,
+            totalDownCount = ownStops,
+            availabilityPercentage = availPct,
+            isLiveMerged = true,
+            windowDays = ownDays.coerceAtMost(30),
+        ).takeIf { it.hasMeaningfulData() }
     }
 
     val pfDown = parkFanReliability?.totalDownCount ?: 0
@@ -808,6 +833,7 @@ fun computeMergedReliability30d(
         totalDownCount = mergedStops,
         availabilityPercentage = coherentAvailPct,
         isLiveMerged = true,
+        windowDays = 30,
     ).takeIf { it.hasMeaningfulData() }
 }
 

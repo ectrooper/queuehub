@@ -401,7 +401,7 @@ internal fun AttractionDetailSheetContent(
             }
 
             // 4. Evolución de hoy y Disponibilidad
-            val resolvedReliability30d = bundle.mergedReliability30d ?: bundle.parkFanStats?.reliability30d
+            val resolvedReliability30d = bundle.mergedReliability30d
             val hasAvailabilityCard = bundle.availability.hasChartData() ||
                 localForecastPoints.isNotEmpty() ||
                 (resolvedReliability30d?.hasMeaningfulData() == true)
@@ -1456,11 +1456,13 @@ private fun AvailabilityAndChartCard(
                 val reliabilityText = reliability30d.availabilityPercentage?.let { pct ->
                     safeFormat(
                         tr("RIDE_DETAIL_RELIABILITY_30D_WITH_AVAIL", currentLang),
+                        reliability30d.windowDays,
                         reliability30d.totalDownCount,
                         pct,
                     )
                 } ?: safeFormat(
                     tr("RIDE_DETAIL_RELIABILITY_30D", currentLang),
+                    reliability30d.windowDays,
                     reliability30d.totalDownCount,
                 )
                 Text(

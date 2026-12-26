@@ -167,6 +167,7 @@ data class Reliability30dSummary(
     val totalDownCount: Int = 0,
     val availabilityPercentage: Int? = null,
     val isLiveMerged: Boolean = false,
+    val windowDays: Int = 30,
 ) {
     fun hasMeaningfulData(): Boolean =
         daysTracked > 0 && (operatingDays > 0 || totalDownCount > 0 || availabilityPercentage != null)
