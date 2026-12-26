@@ -1,7 +1,8 @@
 name: Update Daily Wait Time History
 
 on:
-  # Disparado cada 30 min por cron-job.org vía repository_dispatch (se elimina schedule redundante para ahorrar minutos)
+  # Disparado cada 30 min por cron-job.org vía repository_dispatch.
+  # Internamente ejecuta 6 capturas cada 5 min en memoria y vuelca 1 sola escritura en Firestore.
   workflow_dispatch:
     inputs:
       park:
@@ -13,12 +14,25 @@ on:
         required: false
         type: boolean
         default: false
+      samples:
+        description: 'Número de capturas en el lote (1 = prueba rápida, 6 = lote completo de 30 min)'
+        required: false
+        default: '1'
+      interval:
+        description: 'Minutos entre capturas (defecto: 5)'
+        required: false
+        default: '5'
   repository_dispatch:
     types: [update-daily-history]
+
+concurrency:
+  group: update-daily-history
+  cancel-in-progress: false
 
 jobs:
   update-daily-history:
     runs-on: ubuntu-latest
+    timeout-minutes: 29
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -46,8 +60,10 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           INPUT_PARK: ${{ inputs.park }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_SAMPLES: ${{ github.event_name == 'workflow_dispatch' && inputs.samples || '6' }}
+          INPUT_INTERVAL: ${{ github.event_name == 'workflow_dispatch' && inputs.interval || '5' }}
         run: |
-          ARGS=""
+          ARGS="--samples=$INPUT_SAMPLES --interval=$INPUT_INTERVAL"
           if [ -n "$INPUT_PARK" ]; then ARGS="$ARGS --park=$INPUT_PARK"; fi
           if [ "$INPUT_DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
           node update_daily_history.js $ARGS

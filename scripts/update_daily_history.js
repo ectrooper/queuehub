@@ -1,12 +1,32 @@
 const admin = require('firebase-admin');
 
-// Argumentos CLI opcionales: --dry-run (sin escribir en Firestore) y --park=<id>
+// Argumentos CLI opcionales:
+//   --dry-run        Simulación sin escribir en Firestore
+//   --park=<id>      Filtrar un único parque (ej: --park=warner)
+//   --samples=<N>    Número de capturas en memoria antes de volcar Capa 3 (defecto: 6)
+//   --interval=<M>   Minutos entre capturas (defecto: 5)
 const args = process.argv.slice(2);
 const DRY_RUN = args.includes('--dry-run');
 const PARK_FILTER = (() => {
     const arg = args.find(a => a.startsWith('--park='));
     return arg ? arg.split('=')[1].trim().toLowerCase() : null;
 })();
+const SAMPLES_COUNT = (() => {
+    const arg = args.find(a => a.startsWith('--samples='));
+    const parsed = arg ? parseInt(arg.split('=')[1], 10) : 6;
+    return Number.isFinite(parsed) && parsed >= 1 ? Math.min(parsed, 12) : 6;
+})();
+const INTERVAL_MINUTES = (() => {
+    const arg = args.find(a => a.startsWith('--interval='));
+    const parsed = arg ? parseInt(arg.split('=')[1], 10) : 5;
+    return Number.isFinite(parsed) && parsed >= 1 ? Math.min(parsed, 30) : 5;
+})();
+const MAX_BATCH_RUNTIME_MS = 26 * 60 * 1000; // Margen seguro para no solaparse con el cron de 30 min
+const WAIT_DELTA_SAVE_THRESHOLD = 5;
+
+function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
 
 let db = null;
 
@@ -226,14 +246,27 @@ function mapStatusToCode(rawStatus) {
     return 'C';
 }
 
+// Caché en memoria de horarios de `park_schedules` para toda la ejecución (evita lecturas repetidas en los 6 ticks)
+const scheduleCache = new Map();
+
+async function getParkScheduleDays(parkId) {
+    if (DRY_RUN || !db) return null;
+    if (scheduleCache.has(parkId)) return scheduleCache.get(parkId);
+    try {
+        const snap = await db.collection('park_schedules').doc(parkId).get();
+        const days = snap.exists && Array.isArray(snap.data()?.days) ? snap.data().days : null;
+        scheduleCache.set(parkId, days);
+        return days;
+    } catch (_err) {
+        return null;
+    }
+}
+
 async function isParkScheduleOpen(parkId, dateStr, timeStr) {
     if (DRY_RUN || !db) return true;
     try {
-        const docRef = db.collection('park_schedules').doc(parkId);
-        const snap = await docRef.get();
-        if (!snap.exists) return true;
-        const data = snap.data();
-        const days = data.days || [];
+        const days = await getParkScheduleDays(parkId);
+        if (!days) return true;
         const todaySchedule = days.find(d => d.date === dateStr);
         if (!todaySchedule) return true;
         if (todaySchedule.type === 'CLOSED') return false;
@@ -373,14 +406,44 @@ async function fetchLiveWaitTimes(park) {
 }
 
 /**
- * Capa 3: Actualiza en paralelo (de forma aislada) las 2 nuevas colecciones por atracción:
- * 1) `park_rides_daily_history/{parkId}_{YYYY-MM-DD}`: muestras intradía compactas `{ t, w, s }`.
- * 2) `park_rides_status_tracker/{parkId}`: estado vigente y fecha/hora de inicio para paradas multidía.
+ * Añade un punto compacto `{ t, s, w? }` preservando:
+ * - SIEMPRE cualquier cambio de estado (`O`/`D`/`C`/`R`) a resolución de 5 min.
+ * - SIEMPRE cualquier variación de tiempo de espera >= 5 min mientras está operativa.
+ * - SIEMPRE el punto ancla final del lote de 30 min aunque no haya cambios (mantiene continuidad).
  */
-async function updatePerRideHistoryAndTracker(park, dateStr, timeStr, nowIso, allRides) {
-    if (!Array.isArray(allRides) || allRides.length === 0) return;
+function appendCompactRideSample(samples, newPoint, isAnchor) {
+    const lastIdx = samples.length - 1;
+    if (lastIdx < 0) {
+        samples.push(newPoint);
+        return;
+    }
 
-    // Deduplicar por clave canónica (priorizando operativa si hubiese duplicados en la API)
+    const prev = samples[lastIdx];
+    if (prev?.t === newPoint.t) {
+        samples[lastIdx] = newPoint;
+        return;
+    }
+
+    if (prev.s !== newPoint.s) {
+        samples.push(newPoint);
+        return;
+    }
+
+    if (newPoint.s === 'O') {
+        const prevW = typeof prev.w === 'number' ? prev.w : null;
+        const nextW = typeof newPoint.w === 'number' ? newPoint.w : null;
+        if (prevW !== nextW && (prevW === null || nextW === null || Math.abs(nextW - prevW) >= WAIT_DELTA_SAVE_THRESHOLD)) {
+            samples.push(newPoint);
+            return;
+        }
+    }
+
+    if (isAnchor) {
+        samples.push(newPoint);
+    }
+}
+
+function deduplicateRidesByKey(allRides) {
     const uniqueByKey = new Map();
     for (const ride of allRides) {
         const existing = uniqueByKey.get(ride.key);
@@ -388,8 +451,17 @@ async function updatePerRideHistoryAndTracker(park, dateStr, timeStr, nowIso, al
             uniqueByKey.set(ride.key, ride);
         }
     }
+    return uniqueByKey;
+}
 
-    // --- 1 y 2. Leer ambos documentos de Capa 3 en paralelo ---
+/**
+ * Capa 3 (volcado único por bloque de 30 min): escribe en UNA sola operación por parque:
+ * 1) `park_rides_daily_history/{parkId}_{YYYY-MM-DD}` con todas las transiciones/cambios de los ticks del lote.
+ * 2) `park_rides_status_tracker/{parkId}` reproduciendo los ticks en orden para registrar la hora exacta de inicio.
+ */
+async function flushPerRideBatch(park, dateStr, ticks) {
+    if (!Array.isArray(ticks) || ticks.length === 0) return;
+
     const dailyDocId = `${park.id}_${dateStr}`;
     let existingDailyRides = {};
     let existingTrackerRides = {};
@@ -406,109 +478,121 @@ async function updatePerRideHistoryAndTracker(park, dateStr, timeStr, nowIso, al
         }
     }
 
-    const updatedDailyRides = { ...existingDailyRides };
-    for (const [key, ride] of uniqueByKey.entries()) {
-        const prevEntry = existingDailyRides[key];
-        const prevSamples = Array.isArray(prevEntry?.samples) ? [...prevEntry.samples] : [];
-        const newPoint = { t: timeStr, s: ride.statusCode };
-        if (ride.waitTime !== null && ride.waitTime !== undefined) {
-            newPoint.w = ride.waitTime;
-        }
-
-        // Evitar duplicados si el mismo minuto local ya existe
-        const lastIdx = prevSamples.length - 1;
-        if (lastIdx >= 0 && prevSamples[lastIdx]?.t === timeStr) {
-            prevSamples[lastIdx] = newPoint;
-        } else {
-            prevSamples.push(newPoint);
-        }
-
-        const rideRecord = {
-            name: ride.name,
-            samples: prevSamples
+    const updatedDailyRides = {};
+    for (const [k, v] of Object.entries(existingDailyRides)) {
+        updatedDailyRides[k] = {
+            ...v,
+            samples: Array.isArray(v?.samples) ? [...v.samples] : []
         };
-        if (ride.entityId) {
-            rideRecord.entityId = ride.entityId;
-        } else if (prevEntry?.entityId) {
-            rideRecord.entityId = prevEntry.entityId;
-        }
-        updatedDailyRides[key] = rideRecord;
     }
+    const updatedTrackerRides = { ...existingTrackerRides };
+
+    let lastNowIso = ticks[ticks.length - 1].nowIso;
+    let lastTimeStr = ticks[ticks.length - 1].timeStr;
+    let latestRideCount = 0;
+    let latestDownCount = 0;
+    let latestRefurbCount = 0;
+
+    ticks.forEach((tick, tickIdx) => {
+        const isAnchor = tickIdx === ticks.length - 1;
+        const uniqueByKey = deduplicateRidesByKey(tick.allRides);
+        lastNowIso = tick.nowIso;
+        lastTimeStr = tick.timeStr;
+        latestRideCount = uniqueByKey.size;
+        latestDownCount = 0;
+        latestRefurbCount = 0;
+
+        for (const [key, ride] of uniqueByKey.entries()) {
+            if (ride.statusCode === 'D') latestDownCount++;
+            if (ride.statusCode === 'R') latestRefurbCount++;
+
+            // 1. Serie diaria compacta
+            const prevEntry = updatedDailyRides[key];
+            const prevSamples = Array.isArray(prevEntry?.samples) ? prevEntry.samples : [];
+            const newPoint = { t: tick.timeStr, s: ride.statusCode };
+            if (ride.waitTime !== null && ride.waitTime !== undefined) {
+                newPoint.w = ride.waitTime;
+            }
+            appendCompactRideSample(prevSamples, newPoint, isAnchor);
+
+            const rideRecord = {
+                name: ride.name,
+                samples: prevSamples
+            };
+            if (ride.entityId) {
+                rideRecord.entityId = ride.entityId;
+            } else if (prevEntry?.entityId) {
+                rideRecord.entityId = prevEntry.entityId;
+            }
+            updatedDailyRides[key] = rideRecord;
+
+            // 2. Tracker de estado multidía (reproduciendo cada tick de 5 min en orden)
+            const prevTracker = updatedTrackerRides[key];
+            const currStatus = ride.statusCode;
+
+            let trackerEntry;
+            if (!prevTracker) {
+                trackerEntry = {
+                    name: ride.name,
+                    currentStatus: currStatus,
+                    statusSinceDate: dateStr,
+                    statusSinceTime: tick.timeStr,
+                    statusSinceIso: ride.lastUpdated || tick.nowIso,
+                    lastOperatingDate: currStatus === 'O' ? dateStr : null,
+                    lastOperatingTime: currStatus === 'O' ? tick.timeStr : null,
+                    observedTransition: false
+                };
+            } else if (prevTracker.currentStatus !== currStatus) {
+                trackerEntry = {
+                    name: ride.name,
+                    currentStatus: currStatus,
+                    statusSinceDate: dateStr,
+                    statusSinceTime: tick.timeStr,
+                    statusSinceIso: ride.lastUpdated || tick.nowIso,
+                    lastOperatingDate: currStatus === 'O' ? dateStr : (prevTracker.lastOperatingDate || null),
+                    lastOperatingTime: currStatus === 'O' ? tick.timeStr : (prevTracker.lastOperatingTime || null),
+                    observedTransition: true
+                };
+            } else {
+                trackerEntry = {
+                    name: ride.name,
+                    currentStatus: currStatus,
+                    statusSinceDate: prevTracker.statusSinceDate || dateStr,
+                    statusSinceTime: prevTracker.statusSinceTime || tick.timeStr,
+                    statusSinceIso: prevTracker.statusSinceIso || ride.lastUpdated || tick.nowIso,
+                    lastOperatingDate: currStatus === 'O' ? dateStr : (prevTracker.lastOperatingDate || null),
+                    lastOperatingTime: currStatus === 'O' ? tick.timeStr : (prevTracker.lastOperatingTime || null),
+                    observedTransition: Boolean(prevTracker.observedTransition)
+                };
+            }
+
+            if (ride.entityId) {
+                trackerEntry.entityId = ride.entityId;
+            } else if (prevTracker?.entityId) {
+                trackerEntry.entityId = prevTracker.entityId;
+            }
+            updatedTrackerRides[key] = trackerEntry;
+        }
+    });
 
     const dailyPayload = {
         parkId: park.id,
         date: dateStr,
-        intervalMinutes: 30,
-        lastUpdated: nowIso,
+        intervalMinutes: SAMPLES_COUNT > 1 ? INTERVAL_MINUTES : 30,
+        lastUpdated: lastNowIso,
         rides: updatedDailyRides
     };
 
-    // --- 2. Tracker de estado multidía (`park_rides_status_tracker`) ---
-
-    const updatedTrackerRides = { ...existingTrackerRides };
-    for (const [key, ride] of uniqueByKey.entries()) {
-        const prev = existingTrackerRides[key];
-        const currStatus = ride.statusCode;
-
-        let trackerEntry;
-        if (!prev) {
-            // Primera vez que vemos esta atracción: no afirmamos haber visto la transición
-            trackerEntry = {
-                name: ride.name,
-                currentStatus: currStatus,
-                statusSinceDate: dateStr,
-                statusSinceTime: timeStr,
-                statusSinceIso: ride.lastUpdated || nowIso,
-                lastOperatingDate: currStatus === 'O' ? dateStr : null,
-                lastOperatingTime: currStatus === 'O' ? timeStr : null,
-                observedTransition: false
-            };
-        } else if (prev.currentStatus !== currStatus) {
-            // Transición real observada entre ejecuciones
-            trackerEntry = {
-                name: ride.name,
-                currentStatus: currStatus,
-                statusSinceDate: dateStr,
-                statusSinceTime: timeStr,
-                statusSinceIso: ride.lastUpdated || nowIso,
-                lastOperatingDate: currStatus === 'O' ? dateStr : (prev.lastOperatingDate || null),
-                lastOperatingTime: currStatus === 'O' ? timeStr : (prev.lastOperatingTime || null),
-                observedTransition: true
-            };
-        } else {
-            // Mismo estado que en la lectura anterior: conservamos fecha/hora de inicio original
-            trackerEntry = {
-                name: ride.name,
-                currentStatus: currStatus,
-                statusSinceDate: prev.statusSinceDate || dateStr,
-                statusSinceTime: prev.statusSinceTime || timeStr,
-                statusSinceIso: prev.statusSinceIso || ride.lastUpdated || nowIso,
-                lastOperatingDate: currStatus === 'O' ? dateStr : (prev.lastOperatingDate || null),
-                lastOperatingTime: currStatus === 'O' ? timeStr : (prev.lastOperatingTime || null),
-                observedTransition: Boolean(prev.observedTransition)
-            };
-        }
-
-        if (ride.entityId) {
-            trackerEntry.entityId = ride.entityId;
-        } else if (prev?.entityId) {
-            trackerEntry.entityId = prev.entityId;
-        }
-        updatedTrackerRides[key] = trackerEntry;
-    }
-
     const trackerPayload = {
         parkId: park.id,
-        lastUpdated: nowIso,
+        lastUpdated: lastNowIso,
         rides: updatedTrackerRides
     };
 
     if (DRY_RUN) {
         const dailyKb = (Buffer.byteLength(JSON.stringify(dailyPayload), 'utf8') / 1024).toFixed(1);
         const trackerKb = (Buffer.byteLength(JSON.stringify(trackerPayload), 'utf8') / 1024).toFixed(1);
-        const downCount = [...uniqueByKey.values()].filter(r => r.statusCode === 'D').length;
-        const refurbCount = [...uniqueByKey.values()].filter(r => r.statusCode === 'R').length;
-        console.log(`[DRY-RUN][${park.id}] park_rides_daily_history/${dailyDocId}: ${uniqueByKey.size} atracciones (${dailyKb} KB), down=${downCount}, refurb=${refurbCount}`);
+        console.log(`[DRY-RUN][${park.id}] park_rides_daily_history/${dailyDocId}: ${ticks.length} ticks, ${latestRideCount} atracciones (${dailyKb} KB), down=${latestDownCount}, refurb=${latestRefurbCount}`);
         console.log(`[DRY-RUN][${park.id}] park_rides_status_tracker/${park.id}: ${Object.keys(updatedTrackerRides).length} atracciones (${trackerKb} KB)`);
         return;
     }
@@ -517,89 +601,68 @@ async function updatePerRideHistoryAndTracker(park, dateStr, timeStr, nowIso, al
         db.collection('park_rides_daily_history').doc(dailyDocId).set(dailyPayload, { merge: false }),
         db.collection('park_rides_status_tracker').doc(park.id).set(trackerPayload, { merge: false })
     ]);
-    console.log(`[${park.id}] Capa 3 actualizada (${dateStr} ${timeStr}): ${uniqueByKey.size} atracciones en daily_history + status_tracker`);
+    console.log(`[${park.id}] Capa 3 volcada (${dateStr} ${lastTimeStr}, ${ticks.length} ticks): ${latestRideCount} atracciones en daily_history + status_tracker`);
 }
 
-async function processPark(park) {
-    const { dateStr, timeStr, nowIso } = getParkLocalDateTime(park.timeZone);
-
-    const isScheduleOpen = await isParkScheduleOpen(park.id, dateStr, timeStr);
-    if (!isScheduleOpen) {
-        console.log(`[${park.id}] Cerrado según calendario oficial (${dateStr} ${timeStr})`);
-        return;
-    }
-
-    const liveData = await fetchLiveWaitTimes(park);
-    if (!liveData || liveData.openRides === 0) {
-        console.log(`[${park.id}] Sin atracciones operativas en este momento (${dateStr} ${timeStr})`);
-        return;
-    }
-
-    // 1. Colección agregada existente `park_daily_history` (INTACTA, sin cambios de contrato)
-    if (!DRY_RUN) {
-        const docRef = db.collection('park_daily_history').doc(`${park.id}_${dateStr}`);
-        const existingSnap = await docRef.get();
-        const existingSamples = existingSnap.exists && Array.isArray(existingSnap.data().samples) ? existingSnap.data().samples : [];
-
-        const sample = {
-            time: timeStr,
-            avgWait: liveData.avgWait,
-            minWait: liveData.minWait,
-            maxWait: liveData.maxWait,
-            medianWait: liveData.medianWait,
-            coastersAvg: liveData.coastersAvg,
-            familyAvg: liveData.familyAvg,
-            waterAvg: liveData.waterAvg,
-            openRides: liveData.openRides,
-            totalRides: liveData.totalRides,
-            timestamp: nowIso
-        };
-
-        const allSamples = [...existingSamples, sample];
-        const validAvgWaits = allSamples.map(s => s.avgWait).filter(w => typeof w === 'number' && w >= 0);
-        const actualAvgWait = validAvgWaits.length > 0 ? Math.round(validAvgWaits.reduce((a, b) => a + b, 0) / validAvgWaits.length) : liveData.avgWait;
-        const actualCrowdPercentage = Math.min(100, Math.round((actualAvgWait / 50) * 100));
-
-        let actualCrowdLevel = 'MODERATE';
-        if (actualAvgWait < 8) actualCrowdLevel = 'VERY_LOW';
-        else if (actualAvgWait < 16) actualCrowdLevel = 'LOW';
-        else if (actualAvgWait < 31) actualCrowdLevel = 'MODERATE';
-        else if (actualAvgWait < 46) actualCrowdLevel = 'HIGH';
-        else if (actualAvgWait < 61) actualCrowdLevel = 'VERY_HIGH';
-        else actualCrowdLevel = 'EXTREME';
-
-        const peakSample = allSamples.reduce((max, curr) => (curr.maxWait > (max?.maxWait || 0) ? curr : max), allSamples[0]);
-        const peakHour = peakSample ? peakSample.time : timeStr;
-        const peakMaxWait = peakSample ? peakSample.maxWait : liveData.maxWait;
-
-        const dailySummary = {
-            actualAvgWait,
-            actualCrowdPercentage,
-            actualCrowdLevel,
-            peakHour,
-            peakMaxWait,
-            totalSamples: allSamples.length
-        };
-
-        await docRef.set({
-            parkId: park.id,
-            date: dateStr,
-            lastUpdated: nowIso,
-            dailySummary,
-            samples: admin.firestore.FieldValue.arrayUnion(sample)
-        }, { merge: true });
-
-        console.log(`[${park.id}] Muestra registrada (${dateStr} ${timeStr}): media=${liveData.avgWait}m (acum=${actualAvgWait}m / ${actualCrowdPercentage}%), mín=${liveData.minWait}m, máx=${liveData.maxWait}m, coasters=${liveData.coastersAvg}m, water=${liveData.waterAvg}m, ab=${liveData.openRides}/${liveData.totalRides}`);
-    } else {
+async function writeParkAggregateSample(park, dateStr, timeStr, nowIso, liveData) {
+    if (DRY_RUN) {
         console.log(`[DRY-RUN][${park.id}] park_daily_history (${dateStr} ${timeStr}): media=${liveData.avgWait}m, ab=${liveData.openRides}/${liveData.totalRides}`);
+        return;
     }
 
-    // 2. Nuevas colecciones por atracción (aisladas en try/catch para no afectar jamás a park_daily_history)
-    try {
-        await updatePerRideHistoryAndTracker(park, dateStr, timeStr, nowIso, liveData.allRides);
-    } catch (err) {
-        console.error(`[${park.id}] Error actualizando Capa 3 por atracción:`, err.message);
-    }
+    const docRef = db.collection('park_daily_history').doc(`${park.id}_${dateStr}`);
+    const existingSnap = await docRef.get();
+    const existingSamples = existingSnap.exists && Array.isArray(existingSnap.data().samples) ? existingSnap.data().samples : [];
+
+    const sample = {
+        time: timeStr,
+        avgWait: liveData.avgWait,
+        minWait: liveData.minWait,
+        maxWait: liveData.maxWait,
+        medianWait: liveData.medianWait,
+        coastersAvg: liveData.coastersAvg,
+        familyAvg: liveData.familyAvg,
+        waterAvg: liveData.waterAvg,
+        openRides: liveData.openRides,
+        totalRides: liveData.totalRides,
+        timestamp: nowIso
+    };
+
+    const allSamples = [...existingSamples, sample];
+    const validAvgWaits = allSamples.map(s => s.avgWait).filter(w => typeof w === 'number' && w >= 0);
+    const actualAvgWait = validAvgWaits.length > 0 ? Math.round(validAvgWaits.reduce((a, b) => a + b, 0) / validAvgWaits.length) : liveData.avgWait;
+    const actualCrowdPercentage = Math.min(100, Math.round((actualAvgWait / 50) * 100));
+
+    let actualCrowdLevel = 'MODERATE';
+    if (actualAvgWait < 8) actualCrowdLevel = 'VERY_LOW';
+    else if (actualAvgWait < 16) actualCrowdLevel = 'LOW';
+    else if (actualAvgWait < 31) actualCrowdLevel = 'MODERATE';
+    else if (actualAvgWait < 46) actualCrowdLevel = 'HIGH';
+    else if (actualAvgWait < 61) actualCrowdLevel = 'VERY_HIGH';
+    else actualCrowdLevel = 'EXTREME';
+
+    const peakSample = allSamples.reduce((max, curr) => (curr.maxWait > (max?.maxWait || 0) ? curr : max), allSamples[0]);
+    const peakHour = peakSample ? peakSample.time : timeStr;
+    const peakMaxWait = peakSample ? peakSample.maxWait : liveData.maxWait;
+
+    const dailySummary = {
+        actualAvgWait,
+        actualCrowdPercentage,
+        actualCrowdLevel,
+        peakHour,
+        peakMaxWait,
+        totalSamples: allSamples.length
+    };
+
+    await docRef.set({
+        parkId: park.id,
+        date: dateStr,
+        lastUpdated: nowIso,
+        dailySummary,
+        samples: admin.firestore.FieldValue.arrayUnion(sample)
+    }, { merge: true });
+
+    console.log(`[${park.id}] Muestra agregada registrada (${dateStr} ${timeStr}): media=${liveData.avgWait}m (acum=${actualAvgWait}m / ${actualCrowdPercentage}%), mín=${liveData.minWait}m, máx=${liveData.maxWait}m, coasters=${liveData.coastersAvg}m, water=${liveData.waterAvg}m, ab=${liveData.openRides}/${liveData.totalRides}`);
 }
 
 const CONCURRENCY = 8;
@@ -622,7 +685,8 @@ async function runWithConcurrency(items, limit, worker) {
 }
 
 async function main() {
-    console.log(`--- Iniciando recopilación del histórico diario de tiempos de espera (concurrencia=${CONCURRENCY}) ---`);
+    const scriptStartMs = Date.now();
+    console.log(`--- Iniciando recopilación del histórico diario (samples=${SAMPLES_COUNT}, interval=${INTERVAL_MINUTES}m, concurrencia=${CONCURRENCY}) ---`);
     const parksToProcess = PARK_FILTER
         ? PARKS_DATA.filter(p => p.id.toLowerCase() === PARK_FILTER)
         : PARKS_DATA;
@@ -632,8 +696,90 @@ async function main() {
         process.exit(1);
     }
 
-    await runWithConcurrency(parksToProcess, CONCURRENCY, processPark);
-    console.log('--- Recopilación del histórico diario completada ---');
+    // Mantiene `park_daily_history` con 1 sola escritura cada 30 min (sin latencia añadida)
+    const parkDailyHistoryWritten = new Set();
+    // Acumula los ticks de 5 min en memoria para volcar Capa 3 en 1 sola escritura por parque al final
+    const rideBatchBuffers = new Map();
+
+    try {
+        for (let tick = 1; tick <= SAMPLES_COUNT; tick++) {
+            const tickStartMs = Date.now();
+            console.log(`\n=== Tick ${tick}/${SAMPLES_COUNT} (${new Date(tickStartMs).toISOString()}) ===`);
+            let openParksInTick = 0;
+
+            await runWithConcurrency(parksToProcess, CONCURRENCY, async (park) => {
+                const { dateStr, timeStr, nowIso } = getParkLocalDateTime(park.timeZone);
+
+                const isScheduleOpen = await isParkScheduleOpen(park.id, dateStr, timeStr);
+                if (!isScheduleOpen) {
+                    if (tick === 1) {
+                        console.log(`[${park.id}] Cerrado según calendario oficial (${dateStr} ${timeStr})`);
+                    }
+                    return;
+                }
+
+                const liveData = await fetchLiveWaitTimes(park);
+                if (!liveData || liveData.openRides === 0) {
+                    if (tick === 1) {
+                        console.log(`[${park.id}] Sin atracciones operativas en este momento (${dateStr} ${timeStr})`);
+                    }
+                    return;
+                }
+
+                openParksInTick++;
+
+                // 1. Colección agregada `park_daily_history` (INTACTA: 1 escritura cada 30 min en el primer tick abierto)
+                if (!parkDailyHistoryWritten.has(park.id)) {
+                    parkDailyHistoryWritten.add(park.id);
+                    await writeParkAggregateSample(park, dateStr, timeStr, nowIso, liveData);
+                }
+
+                // 2. Acumular snapshot en memoria para Capa 3 (`park_rides_daily_history` + `status_tracker`)
+                if (Array.isArray(liveData.allRides) && liveData.allRides.length > 0) {
+                    const bufferKey = `${park.id}_${dateStr}`;
+                    if (!rideBatchBuffers.has(bufferKey)) {
+                        rideBatchBuffers.set(bufferKey, { park, dateStr, ticks: [] });
+                    }
+                    rideBatchBuffers.get(bufferKey).ticks.push({
+                        timeStr,
+                        nowIso,
+                        allRides: liveData.allRides
+                    });
+                }
+            });
+
+            console.log(`--- Tick ${tick}/${SAMPLES_COUNT} completado: ${openParksInTick} parques abiertos ---`);
+
+            // Esperar al siguiente tick respetando el presupuesto máximo de 26 min para evitar solapamientos
+            if (tick < SAMPLES_COUNT) {
+                const targetNextMs = tickStartMs + INTERVAL_MINUTES * 60 * 1000;
+                const remainingBudgetMs = MAX_BATCH_RUNTIME_MS - (Date.now() - scriptStartMs);
+                const sleepMs = targetNextMs - Date.now();
+                if (remainingBudgetMs <= 60 * 1000 || sleepMs > remainingBudgetMs) {
+                    console.log(`Presupuesto de tiempo alcanzado (${Math.round((Date.now() - scriptStartMs) / 1000)}s); volcando lote anticipadamente.`);
+                    break;
+                }
+                if (sleepMs > 0) {
+                    console.log(`Esperando ${Math.round(sleepMs / 1000)}s hasta el siguiente tick...`);
+                    await sleep(sleepMs);
+                }
+            }
+        }
+    } finally {
+        // Volcar en paralelo todos los lotes de Capa 3 en UNA sola escritura por parque
+        const batchEntries = Array.from(rideBatchBuffers.values());
+        console.log(`\n--- Volcando Capa 3 en Firestore para ${batchEntries.length} parques ---`);
+        await runWithConcurrency(batchEntries, CONCURRENCY, async (entry) => {
+            try {
+                await flushPerRideBatch(entry.park, entry.dateStr, entry.ticks);
+            } catch (err) {
+                console.error(`[${entry.park.id}] Error volcando Capa 3 por atracción:`, err.message);
+            }
+        });
+    }
+
+    const totalSec = Math.round((Date.now() - scriptStartMs) / 1000);
+    console.log(`--- Recopilación del histórico diario completada en ${totalSec}s ---`);
     process.exit(0);
 }
 

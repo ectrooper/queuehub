@@ -1,5 +1,6 @@
 package com.ljcf.queuehub.data
 
+import android.content.Context
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -9,6 +10,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
 
 /**
  * Repositorio con caché en memoria por parque para las 3 capas de datos de cada atracción:
@@ -42,6 +44,9 @@ class AttractionDetailRepository(
         park: ThemePark,
         ride: Ride,
         forceRefresh: Boolean = false,
+        context: Context? = null,
+        isParkOpen: Boolean? = null,
+        parkClosingTimeHHmm: String? = null,
     ): AttractionDetailBundle = coroutineScope {
         val todayDate = formatParkLocalDate(park.timeZone)
         val nowLocalTime = formatParkLocalTime(park.timeZone)
@@ -85,15 +90,32 @@ class AttractionDetailRepository(
             externalId = ride.externalId ?: matchedSpecs?.themeParksEntityId,
             candidates = extraAliases,
         )
+        val localSamples = LocalRideObservationStore.getObservationsForRide(
+            context = context,
+            park = park,
+            todayDate = todayDate,
+            externalId = ride.externalId ?: matchedSpecs?.themeParksEntityId,
+            candidates = extraAliases,
+        )
+        val mergedSamples = mergeDailySamples(
+            firestoreSamples = matchedDaily?.samples.orEmpty(),
+            localSamples = localSamples,
+            liveRide = ride,
+            todayDate = todayDate,
+            parkTimeZoneId = park.timeZone,
+            nowLocalTime = nowLocalTime,
+        )
 
         val availability = computeAvailabilitySummary(
-            samples = matchedDaily?.samples.orEmpty(),
+            samples = mergedSamples,
             intervalMinutes = dailyDoc?.intervalMinutes ?: 30,
             liveRide = ride,
             trackerEntry = matchedTracker,
             todayDate = todayDate,
             parkTimeZoneId = park.timeZone,
             nowLocalTime = nowLocalTime,
+            isParkOpen = isParkOpen,
+            parkClosingTimeHHmm = parkClosingTimeHHmm,
         )
 
         AttractionDetailBundle(
@@ -295,12 +317,141 @@ fun resolveTrackerEntry(
     return null
 }
 
+private const val ONGOING_TEMP_CLOSURE_MAX_MINUTES = 90
+private const val PARK_CLOSING_GUARD_MINUTES = 60
+
 /**
- * Calcula el resumen de evolución diaria y disponibilidad con la regla de 3 casos:
- * 1. `DOWN` explícito -> incidencia confirmada (`CONFIRMED_DOWN`).
- * 2. Regla del sándwich `O -> C -> O` -> cierre temporal intermedio (`TEMP_CLOSURE`).
- *    (Evita falsos positivos en aperturas tardías `C -> O` o cierres anticipados definitivos `O -> C`).
- * 3. `REFURBISHMENT` -> mantenimiento programado (nunca cuenta como parada/incidencia diaria).
+ * Extrae la hora de cierre más tardía de hoy (`HH:mm` local del parque) a partir de `parkSchedule`.
+ */
+fun extractTodayClosingTimeHHmm(
+    schedule: List<ParkScheduleDay>,
+    todayDate: String,
+    parkTimeZoneId: String,
+): String? {
+    if (schedule.isEmpty() || todayDate.isBlank()) return null
+    val todayEntries = schedule.filter { it.date.startsWith(todayDate) && !it.type.equals("CLOSED", ignoreCase = true) }
+    if (todayEntries.isEmpty()) return null
+
+    fun parseCloseToHHmm(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val trimmed = raw.trim()
+        parseIsoToLocalDateTime(trimmed, parkTimeZoneId)?.second?.let { return it }
+        if (trimmed.length >= 5 && trimmed[2] == ':') {
+            val hhmm = trimmed.substring(0, 5)
+            if (parseHHmmToMinutes(hhmm) != null) return hhmm
+        }
+        return null
+    }
+
+    val candidates = todayEntries.flatMap { day ->
+        listOfNotNull(
+            parseCloseToHHmm(day.closingTime),
+            parseCloseToHHmm(day.extendedClosingTime),
+            parseCloseToHHmm(day.specialClosingTime),
+        )
+    }
+    if (candidates.isEmpty()) return null
+
+    // Si algún horario pasa de medianoche (00:00..05:59), cuenta como posterior a 23:59
+    return candidates.maxByOrNull { hhmm ->
+        val m = parseHHmmToMinutes(hhmm) ?: 0
+        if (m < 360) m + 1440 else m
+    }
+}
+
+/**
+ * Fusiona las 3 fuentes intradía en una sola serie cronológica coherente:
+ * 1) Muestras oficiales de Firestore (`park_rides_daily_history`).
+ * 2) Observaciones locales registradas hoy por la app (`LocalRideObservationStore`).
+ * 3) Estado instantáneo en vivo (`liveRide`), usando `liveRide.lastUpdated` si aporta el minuto exacto de transición.
+ */
+fun mergeDailySamples(
+    firestoreSamples: List<RideDailySample>,
+    localSamples: List<RideDailySample>,
+    liveRide: Ride? = null,
+    todayDate: String = "",
+    parkTimeZoneId: String = "Europe/Madrid",
+    nowLocalTime: String? = null,
+): List<RideDailySample> {
+    val combined = buildList {
+        firestoreSamples.forEach { add(it.copy(isLocalOrLive = false)) }
+        localSamples.forEach { add(it.copy(isLocalOrLive = true)) }
+    }.mapNotNull { s ->
+        val m = parseHHmmToMinutes(s.time) ?: return@mapNotNull null
+        m to s
+    }.sortedWith(compareBy<Pair<Int, RideDailySample>> { it.first }.thenBy { if (it.second.isLocalOrLive) 1 else 0 })
+
+    // Deduplicación inteligente: colapsa puntos del mismo estado a <=2 min, pero conserva siempre cambios de estado
+    val deduped = mutableListOf<Pair<Int, RideDailySample>>()
+    for ((minute, sample) in combined) {
+        val prev = deduped.lastOrNull()
+        if (prev != null && prev.second.status == sample.status && abs(minute - prev.first) <= 2) {
+            val preferred = when {
+                prev.second.waitTime == null && sample.waitTime != null -> minute to sample
+                prev.second.isLocalOrLive && !sample.isLocalOrLive -> prev // conserva precisión local si coinciden
+                else -> prev
+            }
+            deduped[deduped.lastIndex] = preferred
+        } else {
+            deduped.add(minute to sample)
+        }
+    }
+
+    // Inyectar muestra sintética en vivo (`liveRide`) si aporta transición o dato más reciente
+    val liveStatus = liveRide?.let { LocalRideObservationStore.mapRideStatusToSampleStatus(it.status) }
+    val nowMin = nowLocalTime?.let { parseHHmmToMinutes(it) }
+    if (liveRide != null && liveStatus != null && nowLocalTime != null && nowMin != null) {
+        val liveWait = if (liveStatus == RideSampleStatus.OPERATING && liveRide.waitTime >= 0) liveRide.waitTime else null
+        val updatedLocal = parseIsoToLocalDateTime(liveRide.lastUpdated, parkTimeZoneId)
+            ?.takeIf { todayDate.isBlank() || it.first == todayDate }
+            ?.second
+        val updatedMin = updatedLocal?.let { parseHHmmToMinutes(it) }
+
+        val last = deduped.lastOrNull()
+        if (last == null) {
+            if (liveStatus == RideSampleStatus.OPERATING || liveStatus == RideSampleStatus.DOWN) {
+                val pointTime = if (updatedLocal != null && updatedMin != null && updatedMin <= nowMin) {
+                    updatedLocal
+                } else {
+                    nowLocalTime
+                }
+                val pointMin = parseHHmmToMinutes(pointTime) ?: nowMin
+                deduped.add(pointMin to RideDailySample(pointTime, liveWait, liveStatus, isLocalOrLive = true))
+            }
+        } else {
+            val (lastMin, lastSample) = last
+            if (lastSample.status != liveStatus) {
+                // Cambio real de estado respecto a la última muestra registrada
+                val transitionMin = if (updatedMin != null && updatedMin in (lastMin + 1)..nowMin) updatedMin else nowMin
+                val transitionTime = if (updatedLocal != null && transitionMin == updatedMin) updatedLocal else nowLocalTime
+
+                if (transitionMin > lastMin) {
+                    deduped.add(transitionMin to RideDailySample(transitionTime, liveWait, liveStatus, isLocalOrLive = true))
+                } else if (transitionMin == lastMin) {
+                    deduped[deduped.lastIndex] = transitionMin to RideDailySample(transitionTime, liveWait, liveStatus, isLocalOrLive = true)
+                }
+
+                // Si reabrió hace >=3 min y sigue operativa, añadimos también el punto actual para llegar hasta "ahora"
+                if (liveStatus == RideSampleStatus.OPERATING && nowMin - transitionMin >= 3) {
+                    deduped.add(nowMin to RideDailySample(nowLocalTime, liveWait, liveStatus, isLocalOrLive = true))
+                }
+            } else if (liveStatus == RideSampleStatus.OPERATING && nowMin > lastMin) {
+                // Sigue operativa: proyectar la curva hasta el tiempo en vivo actual
+                deduped.add(nowMin to RideDailySample(nowLocalTime, liveWait, liveStatus, isLocalOrLive = true))
+            }
+        }
+    }
+
+    return deduped.map { it.second }
+}
+
+/**
+ * Calcula el resumen de evolución diaria y disponibilidad con reglas anti-falsos positivos y cálculo temporal real:
+ * 1. `DOWN` explícito -> incidencia confirmada (`CONFIRMED_DOWN`), en curso o finalizada.
+ * 2. Regla del sándwich `O -> C -> O` -> cierre temporal confirmado (`TEMP_CLOSURE`).
+ * 3. `O -> C` en curso a mitad del día (parque abierto, >60 min para cierre oficial y <=90 min cerrada) ->
+ *    cierre temporal en curso (`TEMP_CLOSURE`, `isOngoing = true`).
+ * 4. `REFURBISHMENT` -> mantenimiento programado (nunca cuenta como parada/incidencia diaria).
  */
 fun computeAvailabilitySummary(
     samples: List<RideDailySample>,
@@ -310,9 +461,12 @@ fun computeAvailabilitySummary(
     todayDate: String = "",
     parkTimeZoneId: String = "Europe/Madrid",
     nowLocalTime: String? = null,
+    isParkOpen: Boolean? = null,
+    parkClosingTimeHHmm: String? = null,
 ): RideAvailabilitySummary {
     val safeInterval = intervalMinutes.coerceAtLeast(1)
-    val sorted = samples.sortedBy { it.time }
+    val sorted = samples.sortedBy { parseHHmmToMinutes(it.time) ?: Int.MAX_VALUE }
+    val nowMin = nowLocalTime?.let { parseHHmmToMinutes(it) }
 
     val operatingWithWait = sorted.filter {
         it.status == RideSampleStatus.OPERATING && it.waitTime != null && it.waitTime >= 0
@@ -331,6 +485,45 @@ fun computeAvailabilitySummary(
     val intervals = mutableListOf<RideAvailabilityInterval>()
     var confirmedDownMinutes = 0
     var tempClosureMinutes = 0
+    var ongoingTempClosureEndIdx = -1
+
+    fun computeIntervalDuration(startIdx: Int, endIdx: Int, nextIdx: Int?, isOngoing: Boolean): Pair<Int, Boolean> {
+        val startSample = sorted[startIdx]
+        val startMin = parseHHmmToMinutes(startSample.time)
+        val hasExactEdge = startSample.isLocalOrLive ||
+            (nextIdx != null && sorted[nextIdx].isLocalOrLive) ||
+            isOngoing
+
+        if (nextIdx != null && startMin != null) {
+            val nextMin = parseHHmmToMinutes(sorted[nextIdx].time)
+            if (nextMin != null && nextMin > startMin) {
+                val span = nextMin - startMin
+                // Si ambos extremos son muestras de servidor uniformes, conservar exactitud ~intervalo
+                val approx = !startSample.isLocalOrLive && !sorted[nextIdx].isLocalOrLive && safeInterval >= 15
+                return span.coerceAtLeast(1) to approx
+            }
+        }
+        if (isOngoing && startMin != null && nowMin != null && nowMin > startMin) {
+            return (nowMin - startMin).coerceAtLeast(1) to (!startSample.isLocalOrLive && safeInterval >= 15)
+        }
+        val countBased = (endIdx - startIdx + 1) * safeInterval
+        return countBased to (!hasExactEdge || safeInterval >= 15)
+    }
+
+    fun isWithinMidDayClosureWindow(startMin: Int?): Boolean {
+        if (isParkOpen != true) return false
+        if (startMin == null || nowMin == null || nowMin < startMin) return false
+        val elapsed = nowMin - startMin
+        if (elapsed > ONGOING_TEMP_CLOSURE_MAX_MINUTES) return false
+
+        val closeMinRaw = parkClosingTimeHHmm?.let { parseHHmmToMinutes(it) }
+        if (closeMinRaw != null) {
+            val effectiveCloseMin = if (closeMinRaw < 360 && nowMin >= 360) closeMinRaw + 1440 else closeMinRaw
+            val minutesUntilClose = effectiveCloseMin - nowMin
+            if (minutesUntilClose <= PARK_CLOSING_GUARD_MINUTES) return false
+        }
+        return true
+    }
 
     var idx = 0
     while (idx < sorted.size) {
@@ -339,10 +532,15 @@ fun computeAvailabilitySummary(
             val startIdx = idx
             while (idx < sorted.size && sorted[idx].status == RideSampleStatus.DOWN) idx++
             val endIdx = idx - 1
-            val minutes = (endIdx - startIdx + 1) * safeInterval
             val isOngoing = endIdx == sorted.lastIndex &&
                 (liveRide == null || liveRide.status == RideStatus.DOWN || liveRide.status == RideStatus.NOT_OPERATING)
-            val endTime = if (idx < sorted.size) sorted[idx].time else sorted[endIdx].time
+            val nextIdx = if (idx < sorted.size) idx else null
+            val (minutes, isApprox) = computeIntervalDuration(startIdx, endIdx, nextIdx, isOngoing)
+            val endTime = when {
+                nextIdx != null -> sorted[nextIdx].time
+                isOngoing && nowLocalTime != null -> nowLocalTime
+                else -> sorted[endIdx].time
+            }
             confirmedDownMinutes += minutes
             intervals.add(
                 RideAvailabilityInterval(
@@ -351,23 +549,47 @@ fun computeAvailabilitySummary(
                     estimatedMinutes = minutes,
                     type = RideAvailabilityIssueType.CONFIRMED_DOWN,
                     isOngoing = isOngoing,
+                    isDurationApproximate = isApprox,
                 )
             )
-        } else if (st == RideSampleStatus.CLOSED && firstOperatingIdx >= 0 && lastOperatingIdx > firstOperatingIdx) {
+        } else if (st == RideSampleStatus.CLOSED && firstOperatingIdx >= 0) {
             val startIdx = idx
             while (idx < sorted.size && sorted[idx].status == RideSampleStatus.CLOSED) idx++
             val endIdx = idx - 1
-            // Regla del sándwich: estrictamente entre la primera y la última muestra operativa del día
-            if (startIdx > firstOperatingIdx && endIdx < lastOperatingIdx) {
-                val minutes = (endIdx - startIdx + 1) * safeInterval
+            val isSandwich = lastOperatingIdx > firstOperatingIdx && startIdx > firstOperatingIdx && endIdx < lastOperatingIdx
+            val startMin = parseHHmmToMinutes(sorted[startIdx].time)
+            val isOngoingMidDayClosure = !isSandwich &&
+                startIdx > firstOperatingIdx &&
+                endIdx == sorted.lastIndex &&
+                (liveRide?.status == RideStatus.CLOSED || liveRide?.status == RideStatus.CLOSED_TODAY) &&
+                isWithinMidDayClosureWindow(startMin)
+
+            if (isSandwich) {
+                val nextIdx = idx
+                val (minutes, isApprox) = computeIntervalDuration(startIdx, endIdx, nextIdx, isOngoing = false)
                 tempClosureMinutes += minutes
                 intervals.add(
                     RideAvailabilityInterval(
                         startTime = sorted[startIdx].time,
-                        endTime = sorted[idx].time,
+                        endTime = sorted[nextIdx].time,
                         estimatedMinutes = minutes,
                         type = RideAvailabilityIssueType.TEMP_CLOSURE,
                         isOngoing = false,
+                        isDurationApproximate = isApprox,
+                    )
+                )
+            } else if (isOngoingMidDayClosure) {
+                val (minutes, isApprox) = computeIntervalDuration(startIdx, endIdx, nextIdx = null, isOngoing = true)
+                tempClosureMinutes += minutes
+                ongoingTempClosureEndIdx = endIdx
+                intervals.add(
+                    RideAvailabilityInterval(
+                        startTime = sorted[startIdx].time,
+                        endTime = nowLocalTime ?: sorted[endIdx].time,
+                        estimatedMinutes = minutes,
+                        type = RideAvailabilityIssueType.TEMP_CLOSURE,
+                        isOngoing = true,
+                        isDurationApproximate = isApprox,
                     )
                 )
             }
@@ -378,19 +600,24 @@ fun computeAvailabilitySummary(
 
     val operatingCount = sorted.count { it.status == RideSampleStatus.OPERATING }
     val windowStart = if (firstOperatingIdx >= 0) firstOperatingIdx else sorted.indexOfFirst { it.status == RideSampleStatus.DOWN }
-    val windowEnd = maxOf(lastOperatingIdx, lastDownIdx)
+    val windowEnd = maxOf(lastOperatingIdx, lastDownIdx, ongoingTempClosureEndIdx)
     val activeWindowCount = if (windowStart >= 0 && windowEnd >= windowStart) {
         sorted.subList(windowStart, windowEnd + 1).count { it.status != RideSampleStatus.REFURBISHMENT }
     } else {
         0
     }
-    val availabilityPct = if (activeWindowCount > 0) {
-        ((operatingCount * 100.0) / activeWindowCount).toInt().coerceIn(0, 100)
-    } else {
-        null
-    }
 
-    val trend = computeWaitTrend(operatingWithWait, liveRide)
+    // Disponibilidad ponderada por tiempo real entre muestras (evita distorsiones al mezclar 30m + 5m + vivo)
+    val availabilityPct = computeTimeWeightedAvailabilityPct(
+        sorted = sorted,
+        windowStart = windowStart,
+        windowEnd = windowEnd,
+        safeInterval = safeInterval,
+        nowMin = nowMin,
+        hasOngoingTail = intervals.any { it.isOngoing },
+    )
+
+    val trend = computeWaitTrend(operatingWithWait, liveRide, nowLocalTime)
 
     val currentStopNotice = resolveCurrentStopNotice(
         sorted = sorted,
@@ -423,9 +650,59 @@ fun computeAvailabilitySummary(
     )
 }
 
+private fun computeTimeWeightedAvailabilityPct(
+    sorted: List<RideDailySample>,
+    windowStart: Int,
+    windowEnd: Int,
+    safeInterval: Int,
+    nowMin: Int?,
+    hasOngoingTail: Boolean,
+): Int? {
+    if (windowStart < 0 || windowEnd < windowStart || windowEnd >= sorted.size) return null
+
+    val maxSegmentMinutes = maxOf(safeInterval, 30)
+    var operatingMinutes = 0
+    var totalActiveMinutes = 0
+
+    for (i in windowStart..windowEnd) {
+        val sample = sorted[i]
+        if (sample.status == RideSampleStatus.REFURBISHMENT) continue
+
+        val startM = parseHHmmToMinutes(sample.time)
+        val duration = when {
+            i < windowEnd -> {
+                val nextM = parseHHmmToMinutes(sorted[i + 1].time)
+                if (startM != null && nextM != null && nextM > startM) {
+                    (nextM - startM).coerceAtMost(maxSegmentMinutes)
+                } else {
+                    safeInterval
+                }
+            }
+            hasOngoingTail && startM != null -> {
+                val elapsed = if (nowMin != null && nowMin > startM) nowMin - startM else 1
+                elapsed.coerceAtLeast(1).coerceAtMost(ONGOING_TEMP_CLOSURE_MAX_MINUTES)
+            }
+            // Última muestra operativa: si es sintética en vivo sin tramo posterior, ya quedó cubierta por el tramo anterior
+            sample.isLocalOrLive && i > windowStart -> 0
+            else -> safeInterval
+        }
+
+        if (duration > 0) {
+            totalActiveMinutes += duration
+            if (sample.status == RideSampleStatus.OPERATING) {
+                operatingMinutes += duration
+            }
+        }
+    }
+
+    if (totalActiveMinutes <= 0) return null
+    return ((operatingMinutes * 100.0) / totalActiveMinutes).toInt().coerceIn(0, 100)
+}
+
 private fun computeWaitTrend(
     operatingWithWait: List<RideDailySample>,
     liveRide: Ride?,
+    nowLocalTime: String? = null,
 ): RideWaitTrend? {
     val liveIsOperating = liveRide != null &&
         (liveRide.status == RideStatus.OPERATING || liveRide.status == RideStatus.FULL)
@@ -434,8 +711,10 @@ private fun computeWaitTrend(
 
     if (liveIsOperating && operatingWithWait.isNotEmpty()) {
         currentVal = liveRide.waitTime
-        // Si la última muestra coincide con el valor actual y hay una anterior, comparamos con la anterior si aporta cambio
-        previousVal = operatingWithWait.last().waitTime ?: return null
+        // Comparar contra la última muestra anterior al punto sintético en vivo para no anular la tendencia
+        val prevSample = operatingWithWait.lastOrNull { !(it.isLocalOrLive && it.time == nowLocalTime) }
+            ?: operatingWithWait.last()
+        previousVal = prevSample.waitTime ?: return null
     } else if (operatingWithWait.size >= 2) {
         currentVal = operatingWithWait.last().waitTime ?: return null
         previousVal = operatingWithWait[operatingWithWait.lastIndex - 1].waitTime ?: return null

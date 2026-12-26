@@ -215,6 +215,7 @@ data class RideDailySample(
     val time: String, // HH:mm en hora local del parque
     val waitTime: Int? = null,
     val status: RideSampleStatus = RideSampleStatus.CLOSED,
+    val isLocalOrLive: Boolean = false,
 )
 
 enum class RideAvailabilityIssueType {
@@ -229,6 +230,7 @@ data class RideAvailabilityInterval(
     val estimatedMinutes: Int,
     val type: RideAvailabilityIssueType,
     val isOngoing: Boolean = false,
+    val isDurationApproximate: Boolean = true,
 )
 
 enum class RideWaitTrend {

@@ -277,4 +277,233 @@ class AttractionDetailRepositoryTest {
         val orlandoSummer = parseIsoToLocalDateTime("2026-08-15T18:00:00+00:00", "America/New_York")
         assertEquals("2026-08-15" to "14:00", orlandoSummer)
     }
+
+    @Test
+    fun mergeAndCompute_bgcsRealScenario_closesSandwichImmediatelyWithExactReopenMinute() {
+        val firestoreSamples = listOf(
+            RideDailySample("12:01", null, RideSampleStatus.CLOSED),
+            RideDailySample("12:30", 30, RideSampleStatus.OPERATING),
+            RideDailySample("13:01", 91, RideSampleStatus.OPERATING),
+            RideDailySample("13:31", 90, RideSampleStatus.OPERATING),
+            RideDailySample("14:01", 90, RideSampleStatus.OPERATING),
+            RideDailySample("14:31", null, RideSampleStatus.CLOSED),
+        )
+        // Reabrió a las 14:36 hora Madrid (13:36:48Z) con 45 min
+        val liveRide = Ride(
+            id = 10,
+            name = "Batman Gotham City Escape",
+            isOpen = true,
+            waitTime = 45,
+            lastUpdated = "2026-12-26T13:36:48.884Z",
+            status = RideStatus.OPERATING,
+        )
+
+        val merged = mergeDailySamples(
+            firestoreSamples = firestoreSamples,
+            localSamples = emptyList(),
+            liveRide = liveRide,
+            todayDate = "2026-12-26",
+            parkTimeZoneId = "Europe/Madrid",
+            nowLocalTime = "14:52",
+        )
+        val summary = computeAvailabilitySummary(
+            samples = merged,
+            intervalMinutes = 30,
+            liveRide = liveRide,
+            todayDate = "2026-12-26",
+            parkTimeZoneId = "Europe/Madrid",
+            nowLocalTime = "14:52",
+            isParkOpen = true,
+            parkClosingTimeHHmm = "22:00",
+        )
+
+        assertEquals(1, summary.interruptionCount)
+        assertEquals(5, summary.tempClosureMinutes)
+        assertEquals(96, summary.availabilityPercentage)
+        assertEquals("14:52", summary.samples.last().time)
+        assertEquals(45, summary.samples.last().waitTime)
+
+        val interval = summary.intervals.single()
+        assertEquals(RideAvailabilityIssueType.TEMP_CLOSURE, interval.type)
+        assertEquals("14:31", interval.startTime)
+        assertEquals("14:36", interval.endTime)
+        assertEquals(5, interval.estimatedMinutes)
+        assertFalse(interval.isOngoing)
+        assertFalse(interval.isDurationApproximate)
+    }
+
+    @Test
+    fun mergeAndCompute_shortLocalStopBetweenFirestoreTicksIsPreserved() {
+        val firestoreSamples = listOf(
+            RideDailySample("14:01", 90, RideSampleStatus.OPERATING),
+            RideDailySample("14:31", 85, RideSampleStatus.OPERATING),
+        )
+        val localSamples = listOf(
+            RideDailySample("14:10", null, RideSampleStatus.CLOSED, isLocalOrLive = true),
+            RideDailySample("14:18", 80, RideSampleStatus.OPERATING, isLocalOrLive = true),
+        )
+        val liveRide = Ride(
+            id = 11,
+            name = "Batman Gotham City Escape",
+            isOpen = true,
+            waitTime = 85,
+            status = RideStatus.OPERATING,
+        )
+
+        val merged = mergeDailySamples(
+            firestoreSamples = firestoreSamples,
+            localSamples = localSamples,
+            liveRide = liveRide,
+            todayDate = "2026-12-26",
+            parkTimeZoneId = "Europe/Madrid",
+            nowLocalTime = "14:35",
+        )
+        val summary = computeAvailabilitySummary(
+            samples = merged,
+            intervalMinutes = 30,
+            liveRide = liveRide,
+            todayDate = "2026-12-26",
+            parkTimeZoneId = "Europe/Madrid",
+            nowLocalTime = "14:35",
+            isParkOpen = true,
+            parkClosingTimeHHmm = "22:00",
+        )
+
+        assertEquals(1, summary.interruptionCount)
+        val interval = summary.intervals.single()
+        assertEquals(RideAvailabilityIssueType.TEMP_CLOSURE, interval.type)
+        assertEquals("14:10", interval.startTime)
+        assertEquals("14:18", interval.endTime)
+        assertEquals(8, interval.estimatedMinutes)
+        assertFalse(interval.isDurationApproximate)
+    }
+
+    @Test
+    fun mergeAndCompute_liveOngoingDownAppearsImmediatelyWithExactElapsedMinutes() {
+        val firestoreSamples = listOf(
+            RideDailySample("14:01", 60, RideSampleStatus.OPERATING),
+        )
+        // 13:12Z -> 14:12 Madrid
+        val liveDown = Ride(
+            id = 12,
+            name = "Superman",
+            isOpen = false,
+            waitTime = 0,
+            lastUpdated = "2026-12-26T13:12:00.000Z",
+            status = RideStatus.DOWN,
+        )
+
+        val merged = mergeDailySamples(
+            firestoreSamples = firestoreSamples,
+            localSamples = emptyList(),
+            liveRide = liveDown,
+            todayDate = "2026-12-26",
+            parkTimeZoneId = "Europe/Madrid",
+            nowLocalTime = "14:25",
+        )
+        val summary = computeAvailabilitySummary(
+            samples = merged,
+            intervalMinutes = 30,
+            liveRide = liveDown,
+            todayDate = "2026-12-26",
+            parkTimeZoneId = "Europe/Madrid",
+            nowLocalTime = "14:25",
+            isParkOpen = true,
+            parkClosingTimeHHmm = "22:00",
+        )
+
+        assertEquals(1, summary.interruptionCount)
+        val interval = summary.intervals.single()
+        assertEquals(RideAvailabilityIssueType.CONFIRMED_DOWN, interval.type)
+        assertEquals("14:12", interval.startTime)
+        assertEquals("14:25", interval.endTime)
+        assertEquals(13, interval.estimatedMinutes)
+        assertTrue(interval.isOngoing)
+        assertFalse(interval.isDurationApproximate)
+    }
+
+    @Test
+    fun computeAvailabilitySummary_ongoingClosedRespectsMidDayAndClosingGuards() {
+        val midDaySamples = listOf(
+            RideDailySample("14:01", 60, RideSampleStatus.OPERATING),
+            RideDailySample("14:31", null, RideSampleStatus.CLOSED),
+        )
+        val liveClosed = Ride(id = 13, name = "BGCS", isOpen = false, waitTime = 0, status = RideStatus.CLOSED)
+
+        // 1) Parque abierto, faltan >60 min al cierre y lleva 15 min cerrada -> cierre temporal en curso
+        val midDay = computeAvailabilitySummary(
+            samples = midDaySamples,
+            intervalMinutes = 30,
+            liveRide = liveClosed,
+            todayDate = "2026-12-26",
+            nowLocalTime = "14:46",
+            isParkOpen = true,
+            parkClosingTimeHHmm = "22:00",
+        )
+        assertEquals(1, midDay.interruptionCount)
+        assertTrue(midDay.intervals.single().isOngoing)
+        assertEquals(RideAvailabilityIssueType.TEMP_CLOSURE, midDay.intervals.single().type)
+        assertEquals(15, midDay.intervals.single().estimatedMinutes)
+
+        // 2) Lleva >90 min cerrada sin reabrir (caso Looney Tunes) -> NO falso positivo
+        val longClosed = computeAvailabilitySummary(
+            samples = listOf(
+                RideDailySample("12:01", 5, RideSampleStatus.OPERATING),
+                RideDailySample("13:01", null, RideSampleStatus.CLOSED),
+            ),
+            intervalMinutes = 30,
+            liveRide = liveClosed,
+            todayDate = "2026-12-26",
+            nowLocalTime = "14:50",
+            isParkOpen = true,
+            parkClosingTimeHHmm = "22:00",
+        )
+        assertEquals(0, longClosed.interruptionCount)
+
+        // 3) En la última hora antes del cierre oficial (<=60 min) -> NO falso positivo
+        val nearClosing = computeAvailabilitySummary(
+            samples = listOf(
+                RideDailySample("16:31", 25, RideSampleStatus.OPERATING),
+                RideDailySample("17:15", null, RideSampleStatus.CLOSED),
+            ),
+            intervalMinutes = 30,
+            liveRide = liveClosed,
+            todayDate = "2026-12-26",
+            nowLocalTime = "17:20",
+            isParkOpen = true,
+            parkClosingTimeHHmm = "18:00",
+        )
+        assertEquals(0, nearClosing.interruptionCount)
+    }
+
+    @Test
+    fun localRideObservationStore_recordsTransitionsAndSkipsNoisyDuplicates() {
+        val list = mutableListOf<RideDailySample>()
+        assertTrue(LocalRideObservationStore.appendLocalSampleIfNeeded(list, RideDailySample("14:00", 40, RideSampleStatus.OPERATING, true)))
+        // 3 min después, mismo estado y +5 min espera -> no merece guardar
+        assertFalse(LocalRideObservationStore.appendLocalSampleIfNeeded(list, RideDailySample("14:03", 45, RideSampleStatus.OPERATING, true)))
+        // Cambio de estado a CLOSED a los 2 min -> SIEMPRE se guarda
+        assertTrue(LocalRideObservationStore.appendLocalSampleIfNeeded(list, RideDailySample("14:05", null, RideSampleStatus.CLOSED, true)))
+        // Sigue CLOSED -> no duplica
+        assertFalse(LocalRideObservationStore.appendLocalSampleIfNeeded(list, RideDailySample("14:08", null, RideSampleStatus.CLOSED, true)))
+        // Vuelve a OPERATING -> SIEMPRE se guarda
+        assertTrue(LocalRideObservationStore.appendLocalSampleIfNeeded(list, RideDailySample("14:11", 30, RideSampleStatus.OPERATING, true)))
+
+        assertEquals(3, list.size)
+        assertEquals(listOf("14:00", "14:05", "14:11"), list.map { it.time })
+    }
+
+    @Test
+    fun extractTodayClosingTimeHHmm_handlesIsoAndAfterMidnightClosing() {
+        val schedule = listOf(
+            ParkScheduleDay(
+                date = "2026-12-26",
+                type = "OPEN",
+                openingTime = "2026-12-26T11:00:00Z",
+                closingTime = "2026-12-26T21:00:00Z", // 22:00 Madrid
+                specialClosingTime = "2026-12-27T00:00:00Z", // 01:00 Madrid (tras medianoche)
+            )
+        )
+        assertEquals("01:00", extractTodayClosingTimeHHmm(schedule, "2026-12-26", "Europe/Madrid"))
+    }
 }

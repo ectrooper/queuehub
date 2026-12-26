@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
@@ -118,6 +117,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.ljcf.queuehub.ScrollableContentWithIndicators
 import com.ljcf.queuehub.data.AppLanguage
 import com.ljcf.queuehub.data.AttractionDetailBundle
 import com.ljcf.queuehub.data.AttractionDetailRepository
@@ -128,6 +128,7 @@ import com.ljcf.queuehub.data.BestVisitSlot
 import com.ljcf.queuehub.data.CurrentStopNotice
 import com.ljcf.queuehub.data.HourlyForecastPoint
 import com.ljcf.queuehub.data.ParkFanAttractionStats
+import com.ljcf.queuehub.data.ParkScheduleDay
 import com.ljcf.queuehub.data.Reliability30dSummary
 import com.ljcf.queuehub.data.Ride
 import com.ljcf.queuehub.data.RideAvailabilityInterval
@@ -141,6 +142,7 @@ import com.ljcf.queuehub.data.RopeDropAdvice
 import com.ljcf.queuehub.data.ThemePark
 import com.ljcf.queuehub.data.TranslationProvider
 import com.ljcf.queuehub.data.TypicalWaitsSummary
+import com.ljcf.queuehub.data.extractTodayClosingTimeHHmm
 import com.ljcf.queuehub.data.formatParkLocalDate
 import com.ljcf.queuehub.data.parseHHmmToMinutes
 import com.ljcf.queuehub.data.parseIsoToLocalDateTime
@@ -183,12 +185,15 @@ fun AttractionDetailBottomSheet(
     currentLang: AppLanguage,
     onCreateAlert: (Ride) -> Unit,
     onViewOnMap: (Ride) -> Unit,
+    isParkOpen: Boolean? = null,
+    parkSchedule: List<ParkScheduleDay> = emptyList(),
     initialBundle: AttractionDetailBundle? = null,
 ) {
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
     )
+    val context = LocalContext.current
     val screenHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
     val scope = rememberCoroutineScope()
 
@@ -201,14 +206,22 @@ fun AttractionDetailBottomSheet(
         )
     }
 
-    LaunchedEffect(park.id, ride.name, ride.waitTime, ride.status, initialBundle) {
+    LaunchedEffect(park.id, ride.name, ride.waitTime, ride.status, ride.lastUpdated, isParkOpen, initialBundle) {
         if (initialBundle != null) {
             bundle = initialBundle
             return@LaunchedEffect
         }
+        val todayDate = formatParkLocalDate(park.timeZone)
+        val closingHHmm = extractTodayClosingTimeHHmm(parkSchedule, todayDate, park.timeZone)
         bundle = bundle.copy(isLoading = true)
         bundle = try {
-            AttractionDetailRepository.instance.loadAttractionDetail(park, ride)
+            AttractionDetailRepository.instance.loadAttractionDetail(
+                park = park,
+                ride = ride,
+                context = context,
+                isParkOpen = isParkOpen,
+                parkClosingTimeHHmm = closingHHmm,
+            )
         } catch (_: Exception) {
             bundle.copy(isLoading = false)
         }
@@ -336,12 +349,15 @@ internal fun AttractionDetailSheetContent(
         )
     }
 
-    Column(
+    ScrollableContentWithIndicators(
+        scrollState = scrollState,
+        horizontalPadding = 0.dp,
+        topIndicatorPadding = 24.dp,
+        bottomIndicatorPadding = 10.dp,
+        endIndicatorPadding = 4.dp,
         modifier = modifier
             .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .background(SheetBgColor)
-            .verticalScroll(scrollState)
-            .padding(bottom = 24.dp),
+            .background(SheetBgColor),
     ) {
         // 1. Cabecera (Hero con foto libre o compacta degradada automática)
         AttractionHeaderSection(
@@ -359,7 +375,7 @@ internal fun AttractionDetailSheetContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 2. Barra rápida de acciones (Crear alerta · Ver en mapa)
@@ -1390,8 +1406,9 @@ private fun AvailabilityAndChartCard(
                                 .clip(CircleShape)
                                 .background(badgeColor),
                         )
+                        val approxPrefix = if (interval.isDurationApproximate) "~" else ""
                         Text(
-                            text = "$label · $range (~${formatDurationShort(interval.estimatedMinutes)})",
+                            text = "$label · $range ($approxPrefix${formatDurationShort(interval.estimatedMinutes)})",
                             fontFamily = Outfit,
                             fontWeight = FontWeight.Medium,
                             fontSize = 11.5.sp,
@@ -1796,6 +1813,26 @@ private fun RideWaitEvolutionChart(
                             )
                         }
                     }
+                }
+
+                // Destacar con un halo suave el punto actual en tiempo real si la atracción está operativa
+                val liveOperatingPoint = parsedSamples.lastOrNull()?.takeIf {
+                    it.second.isLocalOrLive &&
+                        it.second.status == RideSampleStatus.OPERATING &&
+                        it.second.waitTime != null
+                }
+                if (liveOperatingPoint != null) {
+                    val liveOffset = Offset(xFor(liveOperatingPoint.first), yFor(liveOperatingPoint.second.waitTime!!))
+                    drawCircle(
+                        color = GoldAccent.copy(alpha = 0.28f),
+                        radius = 6.dp.toPx(),
+                        center = liveOffset,
+                    )
+                    drawCircle(
+                        color = GoldAccent,
+                        radius = 3.2.dp.toPx(),
+                        center = liveOffset,
+                    )
                 }
 
                 // 5. Línea de cursor seleccionado

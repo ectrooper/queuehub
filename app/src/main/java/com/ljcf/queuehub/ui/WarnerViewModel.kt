@@ -19,6 +19,7 @@ import com.ljcf.queuehub.data.RideStatus
 import com.ljcf.queuehub.data.RideFilterHelper
 import com.ljcf.queuehub.data.simplifyRideName
 import com.ljcf.queuehub.data.CrowdLevelCalculator
+import com.ljcf.queuehub.data.LocalRideObservationStore
 import com.ljcf.queuehub.data.TripCountdownEvent
 import com.ljcf.queuehub.data.TripCountdownRepository
 import com.ljcf.queuehub.notifications.NotificationProcessor
@@ -688,6 +689,14 @@ class WarnerViewModel(application: Application) : AndroidViewModel(application) 
                     parkingWaitRoutes = (currentState as? WarnerUiState.Success)?.parkingWaitRoutes,
                     isParkingRefreshing = (currentState as? WarnerUiState.Success)?.isParkingRefreshing ?: false,
                     shows = shows
+                )
+
+                // Registrar transiciones y muestras en vivo para enriquecer las gráficas de paradas breves
+                LocalRideObservationStore.recordObservations(
+                    context = getApplication(),
+                    park = activePark,
+                    rides = orderedRides,
+                    isParkOpen = isParkOpen,
                 )
 
                 // Procesar notificaciones locales cada vez que los datos se actualizan

@@ -1,6 +1,7 @@
 package com.ljcf.queuehub.notifications
 
 import android.content.Context
+import com.ljcf.queuehub.data.LocalRideObservationStore
 import com.ljcf.queuehub.data.QueueTimesApi
 import com.ljcf.queuehub.data.Ride
 import com.ljcf.queuehub.data.ThemePark
@@ -77,6 +78,14 @@ class NotificationProcessor(private val context: Context) {
                 val currentRides = mutableListOf<Ride>()
                 response.lands.forEach { currentRides.addAll(it.rides) }
                 currentRides.addAll(response.rides)
+
+                // Aprovechar el refresco en segundo plano para registrar paradas cortas localmente
+                LocalRideObservationStore.recordObservations(
+                    context = context,
+                    park = park,
+                    rides = currentRides,
+                    isParkOpen = true,
+                )
 
                 alerts.forEach { alert ->
                     val currentRide = currentRides.find { it.name == alert.rideName } ?: return@forEach

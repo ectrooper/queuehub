@@ -1469,7 +1469,8 @@ fun ImmersiveDashboardScreen(viewModel: WarnerViewModel) {
 
         val activeDetailRide = selectedRideForDetail
         if (activeDetailRide != null) {
-            val latestRide = (uiState as? WarnerUiState.Success)?.rides
+            val detailSuccessState = uiState as? WarnerUiState.Success
+            val latestRide = detailSuccessState?.rides
                 ?.find { it.name.equals(activeDetailRide.name, ignoreCase = true) }
                 ?: activeDetailRide
             AttractionDetailBottomSheet(
@@ -1477,6 +1478,8 @@ fun ImmersiveDashboardScreen(viewModel: WarnerViewModel) {
                 park = selectedPark,
                 ride = latestRide,
                 currentLang = currentLang,
+                isParkOpen = detailSuccessState?.isParkOpen,
+                parkSchedule = detailSuccessState?.parkSchedule.orEmpty(),
                 onCreateAlert = { ride ->
                     val existing = activeParkAlerts.find { it.rideId == ride.id.toString() }
                     val draft = existing ?: if (ride.isOpen || ride.status == RideStatus.OPERATING) {
@@ -4001,8 +4004,13 @@ fun DeveloperSettingsContent(
         )
         
         val devScrollState = rememberScrollState()
+        LaunchedEffect(activeTabInDeveloper) {
+            devScrollState.scrollTo(0)
+        }
         ScrollableContentWithIndicators(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false),
             scrollState = devScrollState
         ) {
             AnimatedContent(
@@ -4272,7 +4280,9 @@ fun DeveloperSettingsContent(
                         )
                     }
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -5290,11 +5300,14 @@ fun ScrollableContentWithIndicators(
     modifier: Modifier = Modifier,
     scrollState: ScrollState,
     horizontalPadding: Dp = 12.dp,
+    topIndicatorPadding: Dp = 4.dp,
+    bottomIndicatorPadding: Dp = 4.dp,
+    endIndicatorPadding: Dp = 6.dp,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val canScroll by remember { derivedStateOf { scrollState.maxValue > 0 } }
-    val isAtTop by remember { derivedStateOf { scrollState.value == 0 } }
-    val isAtBottom by remember { derivedStateOf { scrollState.value == scrollState.maxValue } }
+    val canScroll by remember(scrollState) { derivedStateOf { scrollState.maxValue > 0 } }
+    val isAtTop by remember(scrollState) { derivedStateOf { scrollState.value == 0 } }
+    val isAtBottom by remember(scrollState) { derivedStateOf { scrollState.value == scrollState.maxValue } }
 
     Box(modifier = modifier) {
         Column(
@@ -5311,7 +5324,7 @@ fun ScrollableContentWithIndicators(
                 visible = !isAtTop,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically(),
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 6.dp)
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = topIndicatorPadding, end = endIndicatorPadding)
             ) {
                 Icon(
                     Icons.Default.KeyboardArrowUp,
@@ -5325,7 +5338,7 @@ fun ScrollableContentWithIndicators(
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 6.dp)
+                    .padding(end = endIndicatorPadding)
                     .width(2.dp)
                     .fillMaxHeight(0.6f) // Centrada sin ocupar la altura completa
                     .background(Color.White.copy(alpha = 0.05f), CircleShape)
@@ -5351,7 +5364,7 @@ fun ScrollableContentWithIndicators(
                 visible = !isAtBottom,
                 enter = fadeIn() + expandVertically(),
                 exit = fadeOut() + shrinkVertically(),
-                modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 4.dp, end = 6.dp)
+                modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = bottomIndicatorPadding, end = endIndicatorPadding)
             ) {
                 Icon(
                     Icons.Default.KeyboardArrowDown,
@@ -5362,7 +5375,6 @@ fun ScrollableContentWithIndicators(
             }
         }
     }
-
 }
 
 @Composable
