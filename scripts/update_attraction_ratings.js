@@ -90,7 +90,10 @@ const API_EXCLUDED_PRIMARY_TYPES = [
     'hospital',
     'pharmacy',
     'school',
-    'church'
+    'church',
+    'performing_arts_theater',
+    'movie_theater',
+    'concert_hall'
 ];
 const FALLBACK_EXCLUDED_PRIMARY_TYPES = [
     'restaurant',
@@ -105,7 +108,7 @@ const FALLBACK_EXCLUDED_PRIMARY_TYPES = [
 
 const REQUEST_GAP_MS = 350;
 const MIN_USER_RATING_COUNT = 5;
-const MIN_FALLBACK_RATING_COUNT = 25;
+const MIN_FALLBACK_RATING_COUNT = 10;
 
 let db = null;
 if (process.env.FIREBASE_SERVICE_ACCOUNT) {
@@ -133,59 +136,59 @@ if (DRY_RUN) {
 // Total mensual estimado: 29 + 29 + 27 + 52 = 137 req/mes (límite gratuito: 1.000/mes)
 // =========================================================================
 const PARKS_CATALOG = [
-    // --- Lote 1: eu_south (Día 4, 11 parques, 29 req) ---
-    { id: 'warner', name: 'Parque Warner Madrid', batch: 'eu_south', lat: 40.2288, lon: -3.5922, radiusM: 650, tier: 'M' },
-    { id: 'portaventura', name: 'PortAventura Park', batch: 'eu_south', lat: 41.0876, lon: 1.1572, radiusM: 650, tier: 'L' },
-    { id: 'pam', name: 'Parque de Atracciones de Madrid', batch: 'eu_south', lat: 40.4113, lon: -3.7518, radiusM: 450, tier: 'M' },
-    { id: 'ferrariland', name: 'Ferrari Land', batch: 'eu_south', lat: 41.0842, lon: 1.1513, radiusM: 280, tier: 'S' },
-    { id: 'isla_magica', name: 'Isla Mágica', batch: 'eu_south', lat: 37.4080, lon: -5.9995, radiusM: 420, tier: 'S' },
-    { id: 'gardaland', name: 'Gardaland', batch: 'eu_south', lat: 45.4550, lon: 10.7136, radiusM: 600, tier: 'M' },
-    { id: 'mirabilandia', name: 'Mirabilandia', batch: 'eu_south', lat: 44.337805, lon: 12.263399, radiusM: 600, tier: 'M' },
-    { id: 'dlp', name: 'Disneyland Park Paris', batch: 'eu_south', lat: 48.8722, lon: 2.7758, radiusM: 520, tier: 'L' },
-    { id: 'daw', name: 'Disney Adventure World', batch: 'eu_south', lat: 48.8673, lon: 2.7790, radiusM: 380, tier: 'M' },
-    { id: 'parcasterix', name: 'Parc Astérix', batch: 'eu_south', lat: 49.1351, lon: 2.5710, radiusM: 600, tier: 'M' },
-    { id: 'walibi_ra', name: 'Walibi Rhône-Alpes', batch: 'eu_south', lat: 45.6185, lon: 5.5691, radiusM: 500, tier: 'S' },
+    // --- Lote 1: eu_south (11 parques, 29 req) ---
+    { id: 'warner', name: 'Parque Warner Madrid', batch: 'eu_south', lang: 'es', lat: 40.2288, lon: -3.5922, radiusM: 650, tier: 'M' },
+    { id: 'portaventura', name: 'PortAventura Park', batch: 'eu_south', lang: 'es', lat: 41.0876, lon: 1.1572, radiusM: 650, tier: 'L' },
+    { id: 'pam', name: 'Parque de Atracciones de Madrid', batch: 'eu_south', lang: 'es', lat: 40.4113, lon: -3.7518, radiusM: 450, tier: 'M' },
+    { id: 'ferrariland', name: 'Ferrari Land', batch: 'eu_south', lang: 'es', lat: 41.0842, lon: 1.1513, radiusM: 280, tier: 'S' },
+    { id: 'isla_magica', name: 'Isla Mágica', batch: 'eu_south', lang: 'es', lat: 37.4080, lon: -5.9995, radiusM: 420, tier: 'S' },
+    { id: 'gardaland', name: 'Gardaland', batch: 'eu_south', lang: 'it', lat: 45.4550, lon: 10.7136, radiusM: 600, tier: 'M' },
+    { id: 'mirabilandia', name: 'Mirabilandia', batch: 'eu_south', lang: 'it', lat: 44.337805, lon: 12.263399, radiusM: 600, tier: 'M' },
+    { id: 'dlp', name: 'Disneyland Park Paris', batch: 'eu_south', lang: 'fr', lat: 48.8722, lon: 2.7758, radiusM: 520, tier: 'L' },
+    { id: 'daw', name: 'Disney Adventure World', batch: 'eu_south', lang: 'fr', lat: 48.8673, lon: 2.7790, radiusM: 380, tier: 'M' },
+    { id: 'parcasterix', name: 'Parc Astérix', batch: 'eu_south', lang: 'fr', lat: 49.1351, lon: 2.5710, radiusM: 600, tier: 'M' },
+    { id: 'walibi_ra', name: 'Walibi Rhône-Alpes', batch: 'eu_south', lang: 'fr', lat: 45.6185, lon: 5.5691, radiusM: 500, tier: 'S' },
 
-    // --- Lote 2: eu_central (Día 11, 11 parques, 29 req) ---
-    { id: 'phantasialand', name: 'Phantasialand', batch: 'eu_central', lat: 50.7989, lon: 6.8804, radiusM: 450, tier: 'M' },
-    { id: 'europapark', name: 'Europa-Park', batch: 'eu_central', lat: 48.2662, lon: 7.7220, radiusM: 700, tier: 'L' },
-    { id: 'efteling', name: 'Efteling', batch: 'eu_central', lat: 51.6499, lon: 5.0435, radiusM: 750, tier: 'L' },
-    { id: 'toverland', name: 'Attractiepark Toverland', batch: 'eu_central', lat: 51.3971, lon: 5.9836, radiusM: 550, tier: 'M' },
-    { id: 'movie_park_ger', name: 'Movie Park Germany', batch: 'eu_central', lat: 51.6200, lon: 6.9723, radiusM: 500, tier: 'M' },
-    { id: 'plopsa_de', name: 'Plopsaland Deutschland', batch: 'eu_central', lat: 49.3183, lon: 8.2966, radiusM: 500, tier: 'S' },
-    { id: 'walibibelgium', name: 'Walibi Belgium', batch: 'eu_central', lat: 50.6997, lon: 4.5885, radiusM: 550, tier: 'M' },
-    { id: 'plopsa_belg', name: 'Plopsaland Belgium', batch: 'eu_central', lat: 51.0804, lon: 2.5980, radiusM: 500, tier: 'M' },
-    { id: 'bobbejaanland', name: 'Bobbejaanland', batch: 'eu_central', lat: 51.1993, lon: 4.9015, radiusM: 550, tier: 'S' },
-    { id: 'bellewaerde', name: 'Bellewaerde', batch: 'eu_central', lat: 50.8468, lon: 2.9498, radiusM: 550, tier: 'S' },
-    { id: 'walibi_holland', name: 'Walibi Holland', batch: 'eu_central', lat: 52.4381, lon: 5.7656, radiusM: 600, tier: 'M' },
+    // --- Lote 2: eu_central (11 parques, 29 req) ---
+    { id: 'phantasialand', name: 'Phantasialand', batch: 'eu_central', lang: 'de', lat: 50.7989, lon: 6.8804, radiusM: 450, tier: 'M' },
+    { id: 'europapark', name: 'Europa-Park', batch: 'eu_central', lang: 'de', lat: 48.2662, lon: 7.7220, radiusM: 700, tier: 'L' },
+    { id: 'efteling', name: 'Efteling', batch: 'eu_central', lang: 'nl', lat: 51.6499, lon: 5.0435, radiusM: 750, tier: 'L' },
+    { id: 'toverland', name: 'Attractiepark Toverland', batch: 'eu_central', lang: 'nl', lat: 51.3971, lon: 5.9836, radiusM: 550, tier: 'M' },
+    { id: 'movie_park_ger', name: 'Movie Park Germany', batch: 'eu_central', lang: 'de', lat: 51.6200, lon: 6.9723, radiusM: 500, tier: 'M' },
+    { id: 'plopsa_de', name: 'Plopsaland Deutschland', batch: 'eu_central', lang: 'de', lat: 49.3183, lon: 8.2966, radiusM: 500, tier: 'S' },
+    { id: 'walibibelgium', name: 'Walibi Belgium', batch: 'eu_central', lang: 'fr', lat: 50.6997, lon: 4.5885, radiusM: 550, tier: 'M' },
+    { id: 'plopsa_belg', name: 'Plopsaland Belgium', batch: 'eu_central', lang: 'nl', lat: 51.0804, lon: 2.5980, radiusM: 500, tier: 'M' },
+    { id: 'bobbejaanland', name: 'Bobbejaanland', batch: 'eu_central', lang: 'nl', lat: 51.1993, lon: 4.9015, radiusM: 550, tier: 'S' },
+    { id: 'bellewaerde', name: 'Bellewaerde', batch: 'eu_central', lang: 'nl', lat: 50.8468, lon: 2.9498, radiusM: 550, tier: 'S' },
+    { id: 'walibi_holland', name: 'Walibi Holland', batch: 'eu_central', lang: 'nl', lat: 52.4381, lon: 5.7656, radiusM: 600, tier: 'M' },
 
-    // --- Lote 3: eu_north_uk (Día 18, 9 parques, 27 req) ---
-    { id: 'altontowers', name: 'Alton Towers', batch: 'eu_north_uk', lat: 52.9874, lon: -1.8860, radiusM: 800, tier: 'L' },
-    { id: 'thorpe', name: 'Thorpe Park', batch: 'eu_north_uk', lat: 51.4045, lon: -0.5147, radiusM: 550, tier: 'M' },
-    { id: 'chessington', name: 'Chessington World of Adventures', batch: 'eu_north_uk', lat: 51.3478, lon: -0.3168, radiusM: 550, tier: 'M' },
-    { id: 'paultons', name: 'Paultons Park', batch: 'eu_north_uk', lat: 50.9472, lon: -1.5522, radiusM: 550, tier: 'S' },
-    { id: 'blackpool', name: 'Blackpool Pleasure Beach', batch: 'eu_north_uk', lat: 53.7915, lon: -3.0558, radiusM: 450, tier: 'M' },
-    { id: 'energylandia', name: 'Energylandia', batch: 'eu_north_uk', lat: 49.9972, lon: 19.4124, radiusM: 750, tier: 'L' },
-    { id: 'heide', name: 'Heide Park', batch: 'eu_north_uk', lat: 53.0249, lon: 9.8781, radiusM: 700, tier: 'M' },
-    { id: 'hansa', name: 'Hansa-Park', batch: 'eu_north_uk', lat: 54.0754, lon: 10.7797, radiusM: 550, tier: 'M' },
-    { id: 'liseberg', name: 'Liseberg', batch: 'eu_north_uk', lat: 57.6946, lon: 11.9934, radiusM: 480, tier: 'M' },
+    // --- Lote 3: eu_north_uk (9 parques, 27 req) ---
+    { id: 'altontowers', name: 'Alton Towers', batch: 'eu_north_uk', lang: 'en', lat: 52.9874, lon: -1.8860, radiusM: 800, tier: 'L' },
+    { id: 'thorpe', name: 'Thorpe Park', batch: 'eu_north_uk', lang: 'en', lat: 51.4045, lon: -0.5147, radiusM: 550, tier: 'M' },
+    { id: 'chessington', name: 'Chessington World of Adventures', batch: 'eu_north_uk', lang: 'en', lat: 51.3478, lon: -0.3168, radiusM: 550, tier: 'M' },
+    { id: 'paultons', name: 'Paultons Park', batch: 'eu_north_uk', lang: 'en', lat: 50.9472, lon: -1.5522, radiusM: 550, tier: 'S' },
+    { id: 'blackpool', name: 'Blackpool Pleasure Beach', batch: 'eu_north_uk', lang: 'en', lat: 53.7915, lon: -3.0558, radiusM: 450, tier: 'M' },
+    { id: 'energylandia', name: 'Energylandia', batch: 'eu_north_uk', lang: 'pl', lat: 49.9972, lon: 19.4124, radiusM: 750, tier: 'L' },
+    { id: 'heide', name: 'Heide Park', batch: 'eu_north_uk', lang: 'de', lat: 53.0249, lon: 9.8781, radiusM: 700, tier: 'M' },
+    { id: 'hansa', name: 'Hansa-Park', batch: 'eu_north_uk', lang: 'de', lat: 54.0754, lon: 10.7797, radiusM: 550, tier: 'M' },
+    { id: 'liseberg', name: 'Liseberg', batch: 'eu_north_uk', lang: 'sv', lat: 57.6946, lon: 11.9934, radiusM: 480, tier: 'M' },
 
-    // --- Lote 4: us_ca (Día 25, 15 parques, 52 req) ---
-    { id: 'universal_hollywood', name: 'Universal Studios Hollywood', batch: 'us_ca', lat: 34.1381, lon: -118.3534, radiusM: 600, tier: 'M' },
-    { id: 'silver_dollar_city', name: 'Silver Dollar City', batch: 'us_ca', lat: 36.6681, lon: -93.3387, radiusM: 550, tier: 'M' },
-    { id: 'dlc', name: 'Disneyland Park', batch: 'us_ca', lat: 33.8121, lon: -117.9190, radiusM: 480, tier: 'L' },
-    { id: 'dca', name: 'Disney California Adventure', batch: 'us_ca', lat: 33.8061, lon: -117.9208, radiusM: 420, tier: 'M' },
-    { id: 'dmk', name: 'Magic Kingdom', batch: 'us_ca', lat: 28.4191, lon: -81.5812, radiusM: 600, tier: 'L' },
-    { id: 'epcot', name: 'EPCOT', batch: 'us_ca', lat: 28.3715, lon: -81.5494, radiusM: 750, tier: 'L' },
-    { id: 'dhs', name: "Disney's Hollywood Studios", batch: 'us_ca', lat: 28.3575, lon: -81.5583, radiusM: 550, tier: 'M' },
-    { id: 'dak', name: "Disney's Animal Kingdom", batch: 'us_ca', lat: 28.3580, lon: -81.5901, radiusM: 750, tier: 'M' },
-    { id: 'epic_universe', name: 'Universal Epic Universe', batch: 'us_ca', lat: 28.4422, lon: -81.4490, radiusM: 650, tier: 'L' },
-    { id: 'usf', name: 'Universal Studios Florida', batch: 'us_ca', lat: 28.4750, lon: -81.4682, radiusM: 450, tier: 'L' },
-    { id: 'islands_adventure', name: 'Universal Islands of Adventure', batch: 'us_ca', lat: 28.4712, lon: -81.4725, radiusM: 450, tier: 'L' },
-    { id: 'seaworld_orl', name: 'SeaWorld Orlando', batch: 'us_ca', lat: 28.4116, lon: -81.4601, radiusM: 650, tier: 'M' },
-    { id: 'bg_tampa', name: 'Busch Gardens Tampa', batch: 'us_ca', lat: 28.0373, lon: -82.4214, radiusM: 750, tier: 'M' },
-    { id: 'dollywood', name: 'Dollywood', batch: 'us_ca', lat: 35.7953, lon: -83.5312, radiusM: 650, tier: 'M' },
-    { id: 'canadaw', name: "Canada's Wonderland", batch: 'us_ca', lat: 43.8430, lon: -79.5390, radiusM: 700, tier: 'L' }
+    // --- Lote 4: us_ca (15 parques, 52 req) ---
+    { id: 'universal_hollywood', name: 'Universal Studios Hollywood', batch: 'us_ca', lang: 'en', lat: 34.1381, lon: -118.3534, radiusM: 600, tier: 'M' },
+    { id: 'silver_dollar_city', name: 'Silver Dollar City', batch: 'us_ca', lang: 'en', lat: 36.6681, lon: -93.3387, radiusM: 550, tier: 'M' },
+    { id: 'dlc', name: 'Disneyland Park', batch: 'us_ca', lang: 'en', lat: 33.8121, lon: -117.9190, radiusM: 480, tier: 'L' },
+    { id: 'dca', name: 'Disney California Adventure', batch: 'us_ca', lang: 'en', lat: 33.8061, lon: -117.9208, radiusM: 420, tier: 'M' },
+    { id: 'dmk', name: 'Magic Kingdom', batch: 'us_ca', lang: 'en', lat: 28.4191, lon: -81.5812, radiusM: 600, tier: 'L' },
+    { id: 'epcot', name: 'EPCOT', batch: 'us_ca', lang: 'en', lat: 28.3715, lon: -81.5494, radiusM: 750, tier: 'L' },
+    { id: 'dhs', name: "Disney's Hollywood Studios", batch: 'us_ca', lang: 'en', lat: 28.3575, lon: -81.5583, radiusM: 550, tier: 'M' },
+    { id: 'dak', name: "Disney's Animal Kingdom", batch: 'us_ca', lang: 'en', lat: 28.3580, lon: -81.5901, radiusM: 750, tier: 'M' },
+    { id: 'epic_universe', name: 'Universal Epic Universe', batch: 'us_ca', lang: 'en', lat: 28.4422, lon: -81.4490, radiusM: 650, tier: 'L' },
+    { id: 'usf', name: 'Universal Studios Florida', batch: 'us_ca', lang: 'en', lat: 28.4750, lon: -81.4682, radiusM: 450, tier: 'L' },
+    { id: 'islands_adventure', name: 'Universal Islands of Adventure', batch: 'us_ca', lang: 'en', lat: 28.4712, lon: -81.4725, radiusM: 450, tier: 'L' },
+    { id: 'seaworld_orl', name: 'SeaWorld Orlando', batch: 'us_ca', lang: 'en', lat: 28.4116, lon: -81.4601, radiusM: 650, tier: 'M' },
+    { id: 'bg_tampa', name: 'Busch Gardens Tampa', batch: 'us_ca', lang: 'en', lat: 28.0373, lon: -82.4214, radiusM: 750, tier: 'M' },
+    { id: 'dollywood', name: 'Dollywood', batch: 'us_ca', lang: 'en', lat: 35.7953, lon: -83.5312, radiusM: 650, tier: 'M' },
+    { id: 'canadaw', name: "Canada's Wonderland", batch: 'us_ca', lang: 'en', lat: 43.8430, lon: -79.5390, radiusM: 700, tier: 'L' }
 ];
 
 // Tipos de POI claramente ajenos a atracciones mecánicas/recorridos
@@ -201,7 +204,8 @@ const EXCLUDED_PRIMARY_TYPES = new Set([
     'transit_station', 'train_station', 'bus_station', 'bus_stop', 'subway_station', 'light_rail_station',
     'atm', 'bank', 'hospital', 'pharmacy', 'doctor', 'police', 'fire_station',
     'school', 'university', 'church', 'place_of_worship', 'cemetery',
-    'campground', 'rv_park', 'restroom', 'public_bath', 'spa', 'gym', 'golf_course'
+    'campground', 'rv_park', 'restroom', 'public_bath', 'spa', 'gym', 'golf_course',
+    'performing_arts_theater', 'movie_theater', 'concert_hall'
 ]);
 
 const RIDE_STRONG_TYPES = new Set(['roller_coaster', 'ferris_wheel']);
@@ -351,7 +355,7 @@ async function loadKnownAttractions(parkId) {
 let totalRequestsMade = 0;
 let quotaExhaustedAbort = false;
 
-async function callSearchNearby(circle, excludedPrimaryTypes = API_EXCLUDED_PRIMARY_TYPES) {
+async function callSearchNearby(circle, languageCode = 'en', excludedPrimaryTypes = API_EXCLUDED_PRIMARY_TYPES) {
     if (quotaExhaustedAbort) return [];
     if (totalRequestsMade >= MAX_REQUESTS) {
         console.warn(`🛑 Tope de seguridad alcanzado (${totalRequestsMade}/${MAX_REQUESTS} peticiones). Se detienen nuevas consultas.`);
@@ -363,6 +367,7 @@ async function callSearchNearby(circle, excludedPrimaryTypes = API_EXCLUDED_PRIM
 
     const body = {
         excludedPrimaryTypes,
+        languageCode,
         maxResultCount: 20,
         rankPreference: 'POPULARITY',
         locationRestriction: {
@@ -392,7 +397,7 @@ async function callSearchNearby(circle, excludedPrimaryTypes = API_EXCLUDED_PRIM
         if (res.status === 400 && excludedPrimaryTypes === API_EXCLUDED_PRIMARY_TYPES && errText.toLowerCase().includes('excluded')) {
             console.warn('⚠️ Tipo rechazado en excludedPrimaryTypes, reintentando con lista base...');
             await sleep(REQUEST_GAP_MS);
-            return callSearchNearby(circle, FALLBACK_EXCLUDED_PRIMARY_TYPES);
+            return callSearchNearby(circle, languageCode, FALLBACK_EXCLUDED_PRIMARY_TYPES);
         }
         if (res.status === 429 || res.status === 403) {
             console.error(`🛑 Google Places API devolvió HTTP ${res.status} (cuota/permiso). Abortando para proteger cuota.`);
@@ -672,7 +677,7 @@ async function processPark(park) {
 
     for (const circle of circles) {
         if (quotaExhaustedAbort) break;
-        const places = await callSearchNearby(circle);
+        const places = await callSearchNearby(circle, park.lang || 'en');
         reqsForPark += 1;
         for (const p of places) {
             if (p && p.id && !dedupedPlaces.has(p.id)) {
