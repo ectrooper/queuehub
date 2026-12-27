@@ -2,24 +2,28 @@ name: Update Attraction Stats (park.fan)
 
 on:
   schedule:
-    # 3 lotes diarios separados >3h para respetar con holgura el límite de 1.000 req/h de park.fan
-    # sin coincidir con update_forecasts.yml (00, 06, 12, 18 UTC)
-    - cron: '30 4 * * *'   # eu1: España, Francia, Italia, Reino Unido (~590 req)
-    - cron: '30 7 * * *'   # eu2: Alemania, Benelux, Polonia, Suecia (~750 req)
-    - cron: '30 11 * * *'  # us:  Estados Unidos y Canadá (~520 req)
+    # 6 lotes diarios en horas UTC distintas (<= 425 req/lote) para respetar con holgura el límite
+    # de 500 req/h de park.fan sin coincidir con update_forecasts.yml (00, 06, 12, 18 UTC)
+    - cron: '30 2 * * *'   # eu1a: España y Francia (8 parques, ~310 req)
+    - cron: '30 3 * * *'   # eu1b: Italia y Reino Unido (7 parques, ~305 req)
+    - cron: '30 4 * * *'   # eu2a: Centroeuropa / Benelux A (8 parques, ~421 req)
+    - cron: '30 5 * * *'   # eu2b: Centroeuropa / Polonia / Suecia B (7 parques, ~409 req)
+    - cron: '30 9 * * *'   # us1:  Estados Unidos A (9 parques, ~305 req)
+    - cron: '30 10 * * *'  # us2:  Estados Unidos B y Canadá (6 parques, ~285 req)
   workflow_dispatch:
     inputs:
       region:
-        description: 'Lote regional: eu1, eu2, us, eu o all (ignorado si rellenas park)'
+        description: 'Lote regional (< 500 req/h): eu1a, eu1b, eu2a, eu2b, us1 o us2 (ignorado si rellenas park)'
         required: false
         type: choice
-        default: 'eu1'
+        default: 'eu1a'
         options:
-          - eu1
-          - eu2
-          - us
-          - eu
-          - all
+          - eu1a
+          - eu1b
+          - eu2a
+          - eu2b
+          - us1
+          - us2
       park:
         description: 'ID de parque opcional (ej: warner,portaventura). Vacío = usa region'
         required: false
@@ -80,14 +84,20 @@ jobs:
         run: |
           ARGS=()
           if [ "$EVENT_NAME" = "schedule" ]; then
-            if [ "$EVENT_SCHEDULE" = "30 4 * * *" ]; then
-              ARGS+=( "--region=eu1" )
-            elif [ "$EVENT_SCHEDULE" = "30 7 * * *" ]; then
-              ARGS+=( "--region=eu2" )
-            elif [ "$EVENT_SCHEDULE" = "30 11 * * *" ]; then
-              ARGS+=( "--region=us" )
+            if [ "$EVENT_SCHEDULE" = "30 2 * * *" ]; then
+              ARGS+=( "--region=eu1a" )
+            elif [ "$EVENT_SCHEDULE" = "30 3 * * *" ]; then
+              ARGS+=( "--region=eu1b" )
+            elif [ "$EVENT_SCHEDULE" = "30 4 * * *" ]; then
+              ARGS+=( "--region=eu2a" )
+            elif [ "$EVENT_SCHEDULE" = "30 5 * * *" ]; then
+              ARGS+=( "--region=eu2b" )
+            elif [ "$EVENT_SCHEDULE" = "30 9 * * *" ]; then
+              ARGS+=( "--region=us1" )
+            elif [ "$EVENT_SCHEDULE" = "30 10 * * *" ]; then
+              ARGS+=( "--region=us2" )
             else
-              ARGS+=( "--region=eu1" )
+              ARGS+=( "--region=eu1a" )
             fi
           else
             if [ -n "$INPUT_PARK" ]; then
