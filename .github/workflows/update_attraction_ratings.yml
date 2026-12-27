@@ -1,0 +1,106 @@
+name: Update Attraction Ratings (Google Maps)
+
+on:
+  schedule:
+    # 1 vez al mes (día 2 a las 04:00 UTC): actualiza los 46 parques de una sola vez (~137 req/mes)
+    # Límite gratuito mensual de Places API (New) Nearby Search Enterprise: 1.000 req/mes
+    # Separado del día 1 (update_park_ratings.yml) y protegido por tope diario en Cloud Console (200 req/día)
+    - cron: '0 4 2 * *'
+  workflow_dispatch:
+    inputs:
+      batch:
+        description: 'Alcance a ejecutar (ignorado si rellenas park)'
+        required: false
+        type: choice
+        default: 'all'
+        options:
+          - all
+          - eu_south
+          - eu_central
+          - eu_north_uk
+          - us_ca
+      park:
+        description: 'ID de parque opcional para prueba puntual (ej: warner). Vacío = usa batch'
+        required: false
+        default: ''
+      max_requests:
+        description: 'Tope duro de llamadas a Google Places API (New) en esta ejecución (máx. 190)'
+        required: false
+        default: '160'
+      dry_run:
+        description: 'Modo simulación (llama a Google Places pero NO escribe en Firestore)'
+        required: false
+        type: boolean
+        default: false
+      verbose:
+        description: 'Mostrar cada POI y emparejamiento en el log'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: update-attraction-ratings
+  cancel-in-progress: false
+
+jobs:
+  update-attraction-ratings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Cache scripts node_modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: scripts/node_modules
+          key: ${{ runner.os }}-node-24-scripts-${{ hashFiles('scripts/package.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        working-directory: ./scripts
+        run: npm install
+
+      - name: Run attraction ratings update script
+        working-directory: ./scripts
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_BATCH: ${{ inputs.batch }}
+          INPUT_PARK: ${{ inputs.park }}
+          INPUT_MAX_REQUESTS: ${{ inputs.max_requests }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_VERBOSE: ${{ inputs.verbose }}
+        run: |
+          ARGS=()
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            ARGS+=( "--batch=all" "--max-requests=160" )
+          else
+            if [ -n "$INPUT_PARK" ]; then
+              ARGS+=( "--park=$INPUT_PARK" )
+            elif [ -n "$INPUT_BATCH" ]; then
+              ARGS+=( "--batch=$INPUT_BATCH" )
+            else
+              ARGS+=( "--batch=all" )
+            fi
+            if [ -n "$INPUT_MAX_REQUESTS" ]; then
+              ARGS+=( "--max-requests=$INPUT_MAX_REQUESTS" )
+            else
+              ARGS+=( "--max-requests=160" )
+            fi
+            if [ "$INPUT_DRY_RUN" = "true" ]; then
+              ARGS+=( "--dry-run" )
+            fi
+            if [ "$INPUT_VERBOSE" = "true" ]; then
+              ARGS+=( "--verbose" )
+            fi
+          fi
+          echo "Ejecutando: node update_attraction_ratings.js ${ARGS[*]}"
+          node update_attraction_ratings.js "${ARGS[@]}"
