@@ -3245,12 +3245,40 @@ private fun WeeklyTrendSection(
 
 @Composable
 fun QueueHubSectionHeaderDivider(
-    title: String,
+    title: String = "",
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     iconTint: Color = Color(0xFFFFD54F),
 ) {
     val solidGold = Color(0xFFFFD54F)
+    if (title.isBlank() && icon == null) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp, bottom = 2.dp)
+                .graphicsLayer {
+                    alpha = 0.30f
+                    compositingStrategy = CompositingStrategy.Offscreen
+                },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            QueueHubMiniLogo(
+                tint = solidGold,
+                modifier = Modifier.size(12.dp).offset(x = 0.8.dp)
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(1.6.dp)
+                    .background(solidGold)
+            )
+            QueueHubMiniLogo(
+                tint = solidGold,
+                modifier = Modifier.size(12.dp).offset(x = (-0.8).dp)
+            )
+        }
+        return
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()

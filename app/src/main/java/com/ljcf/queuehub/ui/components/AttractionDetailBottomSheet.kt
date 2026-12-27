@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,6 +37,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingFlat
@@ -102,7 +105,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -117,10 +122,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.ljcf.queuehub.R
 import com.ljcf.queuehub.ScrollableContentWithIndicators
 import com.ljcf.queuehub.data.AppLanguage
 import com.ljcf.queuehub.data.AttractionDetailBundle
 import com.ljcf.queuehub.data.AttractionDetailRepository
+import com.ljcf.queuehub.data.AttractionGoogleRating
 import com.ljcf.queuehub.data.AttractionSpecs
 import com.ljcf.queuehub.data.AttractionTechnicalStats
 import com.ljcf.queuehub.data.AttractionTrainInfo
@@ -135,6 +142,7 @@ import com.ljcf.queuehub.data.RideAvailabilityInterval
 import com.ljcf.queuehub.data.RideAvailabilityIssueType
 import com.ljcf.queuehub.data.RideAvailabilitySummary
 import com.ljcf.queuehub.data.RideDailySample
+import com.ljcf.queuehub.data.RideFilterHelper
 import com.ljcf.queuehub.data.RideSampleStatus
 import com.ljcf.queuehub.data.RideStatus
 import com.ljcf.queuehub.data.RideWaitTrend
@@ -149,6 +157,7 @@ import com.ljcf.queuehub.data.parseIsoToLocalDateTime
 import com.ljcf.queuehub.data.simplifyRideName
 import com.ljcf.queuehub.ui.theme.Outfit
 import kotlinx.coroutines.launch
+import java.net.URLEncoder
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.text.SimpleDateFormat
@@ -360,13 +369,30 @@ internal fun AttractionDetailSheetContent(
             .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
             .background(SheetBgColor),
     ) {
+        val specs = bundle.specs
+        val filterHeightSpecs = remember(park, ride.name) {
+            RideFilterHelper.getRideSpecs(park, ride.name)
+        }
+        val hasCoasterSpecs = specs != null && specs.hasTechnicalContent()
+        val hasFilterHeightData = filterHeightSpecs != null && (
+            filterHeightSpecs.minAcc > 0 ||
+                filterHeightSpecs.minSolo > 0 ||
+                filterHeightSpecs.max != null
+            )
+        val hasSpecsCard = hasCoasterSpecs || hasFilterHeightData
+        val resolvedArea = bundle.resolvedArea
+            ?: filterHeightSpecs?.zone?.takeIf { it.isNotBlank() }
+
         // 1. Cabecera (Hero con foto libre o compacta degradada automática)
         AttractionHeaderSection(
             title = cleanTitle,
-            area = bundle.resolvedArea,
+            area = resolvedArea,
             category = categoryInfo,
+            showCategoryAndAreaChips = !hasSpecsCard,
+            park = park,
             ride = ride,
             trend = bundle.availability.trend,
+            googleRating = bundle.googleRating,
             stopNotice = bundle.availability.currentStopNotice,
             imageUrl = if (showHeroImage) imageUrl else null,
             currentLang = currentLang,
@@ -390,11 +416,14 @@ internal fun AttractionDetailSheetContent(
                 LoadingIndicatorCard(currentLang = currentLang)
             }
 
-            // 3. Ficha técnica unificada (presentación + métricas clave + expansor "Ver más datos")
-            val specs = bundle.specs
-            if (specs != null && specs.hasTechnicalContent()) {
+            // 3. Ficha técnica unificada (identidad + métricas clave + expansor "Ver más datos")
+            if (hasSpecsCard) {
                 TechnicalSpecsCard(
                     specs = specs,
+                    filterHeightSpecs = filterHeightSpecs,
+                    rideKey = ride.name,
+                    category = categoryInfo,
+                    area = resolvedArea,
                     currentLang = currentLang,
                     initialExpanded = defaultSpecsExpanded,
                 )
@@ -425,7 +454,7 @@ internal fun AttractionDetailSheetContent(
             }
 
             // 6. Estado vacío elegante (solo estado en vivo)
-            if (!bundle.isLoading && !bundle.hasAnyExtraContent) {
+            if (!bundle.isLoading && !hasSpecsCard && !bundle.hasAnyExtraContent) {
                 EmptyAttractionInfoCard(currentLang = currentLang)
             }
 
@@ -511,8 +540,11 @@ private fun AttractionHeaderSection(
     title: String,
     area: String?,
     category: RideCategoryVisual,
+    showCategoryAndAreaChips: Boolean,
+    park: ThemePark,
     ride: Ride,
     trend: RideWaitTrend?,
+    googleRating: AttractionGoogleRating?,
     stopNotice: CurrentStopNotice?,
     imageUrl: String?,
     currentLang: AppLanguage,
@@ -625,21 +657,23 @@ private fun AttractionHeaderSection(
                     ),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    HeaderTagChip(
-                        text = category.label,
-                        icon = category.icon,
-                        tint = category.accentColor,
-                    )
-                    if (!area.isNullOrBlank()) {
+                if (showCategoryAndAreaChips) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         HeaderTagChip(
-                            text = area,
-                            icon = null,
-                            tint = TextSecondary,
+                            text = category.label,
+                            icon = category.icon,
+                            tint = category.accentColor,
                         )
+                        if (!area.isNullOrBlank()) {
+                            HeaderTagChip(
+                                text = area,
+                                icon = null,
+                                tint = TextSecondary,
+                            )
+                        }
                     }
                 }
 
@@ -655,8 +689,10 @@ private fun AttractionHeaderSection(
                 )
 
                 LiveStatusRow(
+                    park = park,
                     ride = ride,
                     trend = trend,
+                    googleRating = googleRating,
                     currentLang = currentLang,
                 )
             }
@@ -715,10 +751,13 @@ private fun HeaderTagChip(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LiveStatusRow(
+    park: ThemePark,
     ride: Ride,
     trend: RideWaitTrend?,
+    googleRating: AttractionGoogleRating?,
     currentLang: AppLanguage,
 ) {
+    val uriHandler = LocalUriHandler.current
     val (statusText, statusColor) = when {
         ride.isOpen || ride.status == RideStatus.OPERATING -> {
             val waitColor = when {
@@ -808,6 +847,78 @@ private fun LiveStatusRow(
                 )
             }
         }
+
+        if (googleRating != null && googleRating.rating >= 1f) {
+            val ratingText = remember(googleRating.rating) {
+                String.format(Locale.US, "%.1f", googleRating.rating)
+            }
+            val countText = remember(googleRating.userRatingCount) {
+                if (googleRating.userRatingCount > 0) {
+                    "(${formatRatingCountCompact(googleRating.userRatingCount)})"
+                } else {
+                    null
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1E2135))
+                    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                    .clickable {
+                        try {
+                            val targetUrl = googleRating.googleMapsUri?.takeIf { it.isNotBlank() }
+                                ?: run {
+                                    val query = URLEncoder.encode(
+                                        "${googleRating.googlePlaceName ?: ride.name} ${park.displayName}",
+                                        "UTF-8",
+                                    )
+                                    "https://www.google.com/maps/search/?api=1&query=$query"
+                                }
+                            uriHandler.openUri(targetUrl)
+                        } catch (_: Exception) {
+                            // Ignorar si no hay navegador o Maps instalado
+                        }
+                    }
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = ratingText,
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    color = TextPrimary,
+                )
+                Icon(
+                    painter = painterResource(id = R.drawable.iconoestrella),
+                    contentDescription = null,
+                    tint = GoldAccent,
+                    modifier = Modifier.size(12.dp),
+                )
+                if (countText != null) {
+                    Text(
+                        text = countText,
+                        fontFamily = Outfit,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
+                        color = TextSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatRatingCountCompact(count: Int): String {
+    return when {
+        count >= 10_000 -> "${count / 1000}k"
+        count >= 1_000 -> {
+            val k = count / 1000.0
+            val rounded = String.format(Locale.US, "%.1f", k).removeSuffix(".0")
+            "${rounded}k"
+        }
+        else -> count.toString()
     }
 }
 
@@ -911,25 +1022,25 @@ private fun QuickActionsRow(
             onClick = onCreateAlert,
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 48.dp),
+                .height(38.dp),
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = GoldAccent,
                 contentColor = Color(0xFF131524),
             ),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.NotificationsActive,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = tr("RIDE_DETAIL_CREATE_ALERT", currentLang),
                 fontFamily = Outfit,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                fontSize = 12.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -939,27 +1050,27 @@ private fun QuickActionsRow(
             onClick = onViewOnMap,
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 48.dp),
+                .height(38.dp),
             shape = RoundedCornerShape(12.dp),
             border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
             colors = ButtonDefaults.outlinedButtonColors(
                 containerColor = Color(0xFF1E2135),
                 contentColor = TextPrimary,
             ),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.LocationOn,
                 contentDescription = null,
                 tint = GoldAccent,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(16.dp),
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = tr("RIDE_DETAIL_VIEW_ON_MAP", currentLang),
                 fontFamily = Outfit,
                 fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1000,51 +1111,142 @@ private fun LoadingIndicatorCard(currentLang: AppLanguage) {
 private data class SpecMetricCell(
     val label: String,
     val value: String,
+    val icon: ImageVector? = null,
+    val iconTint: Color = TextMuted,
+    val valueColor: Color = TextPrimary,
+    val borderColor: Color = CardBorderColor,
 )
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TechnicalSpecsCard(
-    specs: AttractionSpecs,
+    specs: AttractionSpecs?,
+    filterHeightSpecs: RideFilterHelper.RideSpecs?,
+    rideKey: String,
+    category: RideCategoryVisual,
+    area: String?,
     currentLang: AppLanguage,
     initialExpanded: Boolean = false,
 ) {
-    var expanded by remember(specs.canonicalKey, initialExpanded) { mutableStateOf(initialExpanded) }
-
-    val metaLine = remember(specs.manufacturer, specs.model, specs.opened) {
-        listOfNotNull(
-            specs.manufacturer?.takeIf { it.isNotBlank() },
-            specs.model?.takeIf { it.isNotBlank() },
-            specs.opened?.takeIf { it.isNotBlank() }?.let { extractOpenedYearOrDate(it) },
-        ).joinToString(" · ")
+    var expanded by remember(specs?.canonicalKey ?: rideKey, initialExpanded) {
+        mutableStateOf(initialExpanded)
     }
 
-    val primaryMetrics = remember(specs, currentLang) {
+    val hasCoasterSpecs = specs != null && specs.hasTechnicalContent()
+    val openedYear = remember(specs?.opened) {
+        specs?.opened?.takeIf { it.isNotBlank() }?.let { extractOpenedYearOrDate(it) }
+    }
+    val manufacturer = remember(specs?.manufacturer) {
+        specs?.manufacturer?.takeIf { it.isNotBlank() }
+    }
+    val model = remember(specs?.model) {
+        specs?.model?.takeIf { it.isNotBlank() }
+    }
+
+    val topPairSpecs = remember(manufacturer, openedYear, currentLang) {
         buildList {
-            specs.stats.speedKmh?.let { add(SpecMetricCell(tr("SPEC_SPEED", currentLang), "${formatNumber(it)} km/h")) }
-            specs.stats.heightM?.let { add(SpecMetricCell(tr("SPEC_HEIGHT", currentLang), "${formatNumber(it)} m")) }
-            specs.stats.lengthM?.let { add(SpecMetricCell(tr("SPEC_LENGTH", currentLang), "${formatNumber(it)} m")) }
-            specs.stats.inversions?.let { add(SpecMetricCell(tr("SPEC_INVERSIONS", currentLang), it.toString())) }
-            specs.minHeightCm?.let { add(SpecMetricCell(tr("SPEC_MIN_HEIGHT", currentLang), "$it cm")) }
-            specs.stats.durationSec?.let { add(SpecMetricCell(tr("SPEC_DURATION", currentLang), formatRideDuration(it))) }
+            manufacturer?.let {
+                add(
+                    SpecMetricCell(
+                        label = tr("SPEC_MANUFACTURER", currentLang),
+                        value = it,
+                    )
+                )
+            }
+            openedYear?.let {
+                add(
+                    SpecMetricCell(
+                        label = tr("SPEC_OPENED", currentLang),
+                        value = it,
+                        valueColor = Color(0xFFFFE082),
+                    )
+                )
+            }
         }
     }
 
-    val secondaryMetrics = remember(specs, currentLang) {
+    val fullWidthSpecs = remember(model, area, currentLang) {
         buildList {
-            specs.stats.dropM?.let { add(SpecMetricCell(tr("SPEC_DROP", currentLang), "${formatNumber(it)} m")) }
-            specs.stats.maxAngleDeg?.let { add(SpecMetricCell(tr("SPEC_MAX_ANGLE", currentLang), "${formatNumber(it)}°")) }
-            specs.stats.gForce?.let { add(SpecMetricCell(tr("SPEC_G_FORCE", currentLang), "${formatNumber(it)} G")) }
-            specs.stats.capacityPerHour?.let { add(SpecMetricCell(tr("SPEC_CAPACITY", currentLang), "${formatIntGrouped(it)} /h")) }
-            specs.propulsion?.takeIf { it.isNotBlank() }?.let { add(SpecMetricCell(tr("SPEC_PROPULSION", currentLang), it)) }
-            specs.trackMaterial?.takeIf { it.isNotBlank() }?.let { add(SpecMetricCell(tr("SPEC_TRACK_MATERIAL", currentLang), it)) }
-            specs.restraints?.takeIf { it.isNotBlank() }?.let { add(SpecMetricCell(tr("SPEC_RESTRAINTS", currentLang), it)) }
-            specs.maxHeightCm?.let { add(SpecMetricCell(tr("SPEC_MAX_HEIGHT", currentLang), "$it cm")) }
+            model?.let {
+                add(
+                    SpecMetricCell(
+                        label = tr("SPEC_MODEL", currentLang),
+                        value = it,
+                    )
+                )
+            }
+            area?.takeIf { it.isNotBlank() }?.let {
+                add(
+                    SpecMetricCell(
+                        label = tr("SPEC_AREA", currentLang),
+                        value = it,
+                        icon = Icons.Rounded.LocationOn,
+                        iconTint = TextMuted,
+                    )
+                )
+            }
         }
     }
 
-    val trainMetrics = remember(specs.trains, currentLang) {
-        val t = specs.trains ?: return@remember emptyList()
+    val heightMetrics = remember(filterHeightSpecs, specs?.minHeightCm, specs?.maxHeightCm, currentLang) {
+        val resolvedMinAcc = filterHeightSpecs?.minAcc?.takeIf { it > 0 } ?: specs?.minHeightCm
+        val resolvedMinSolo = filterHeightSpecs?.minSolo?.takeIf { it > 0 }
+        val resolvedMaxHeight = filterHeightSpecs?.max ?: specs?.maxHeightCm
+
+        buildList {
+            if (resolvedMinAcc != null && resolvedMinSolo != null && resolvedMinSolo > resolvedMinAcc) {
+                add(SpecMetricCell(tr("SPEC_MIN_HEIGHT_ACCOMPANIED", currentLang), "$resolvedMinAcc cm"))
+                add(SpecMetricCell(tr("SPEC_MIN_HEIGHT_SOLO", currentLang), "$resolvedMinSolo cm"))
+            } else {
+                val singleMin = resolvedMinAcc ?: resolvedMinSolo
+                singleMin?.let {
+                    add(SpecMetricCell(tr("SPEC_MIN_HEIGHT", currentLang), "$it cm"))
+                }
+            }
+            resolvedMaxHeight?.let {
+                add(SpecMetricCell(tr("SPEC_MAX_HEIGHT", currentLang), "$it cm"))
+            }
+        }
+    }
+
+    val primaryMetrics = remember(specs, hasCoasterSpecs, heightMetrics, category, currentLang) {
+        buildList {
+            add(
+                SpecMetricCell(
+                    label = tr("SPEC_TYPE", currentLang),
+                    value = category.label,
+                    icon = category.icon,
+                    iconTint = category.accentColor,
+                )
+            )
+            specs?.stats?.speedKmh?.let { add(SpecMetricCell(tr("SPEC_SPEED", currentLang), "${formatNumber(it)} km/h")) }
+            specs?.stats?.heightM?.let { add(SpecMetricCell(tr("SPEC_HEIGHT", currentLang), "${formatNumber(it)} m")) }
+            specs?.stats?.lengthM?.let { add(SpecMetricCell(tr("SPEC_LENGTH", currentLang), "${formatNumber(it)} m")) }
+            specs?.stats?.inversions?.let { add(SpecMetricCell(tr("SPEC_INVERSIONS", currentLang), it.toString())) }
+            specs?.stats?.durationSec?.let { add(SpecMetricCell(tr("SPEC_DURATION", currentLang), formatRideDuration(it))) }
+            if (!hasCoasterSpecs) {
+                addAll(heightMetrics)
+            }
+        }
+    }
+
+    val secondaryMetrics = remember(specs, hasCoasterSpecs, heightMetrics, currentLang) {
+        buildList {
+            if (hasCoasterSpecs) {
+                addAll(heightMetrics)
+            }
+            specs?.stats?.dropM?.let { add(SpecMetricCell(tr("SPEC_DROP", currentLang), "${formatNumber(it)} m")) }
+            specs?.stats?.maxAngleDeg?.let { add(SpecMetricCell(tr("SPEC_MAX_ANGLE", currentLang), "${formatNumber(it)}°")) }
+            specs?.stats?.gForce?.let { add(SpecMetricCell(tr("SPEC_G_FORCE", currentLang), "${formatNumber(it)} G")) }
+            specs?.stats?.capacityPerHour?.let { add(SpecMetricCell(tr("SPEC_CAPACITY", currentLang), "${formatIntGrouped(it)} /h")) }
+            specs?.propulsion?.takeIf { it.isNotBlank() }?.let { add(SpecMetricCell(tr("SPEC_PROPULSION", currentLang), it)) }
+            specs?.trackMaterial?.takeIf { it.isNotBlank() }?.let { add(SpecMetricCell(tr("SPEC_TRACK_MATERIAL", currentLang), it)) }
+            specs?.restraints?.takeIf { it.isNotBlank() }?.let { add(SpecMetricCell(tr("SPEC_RESTRAINTS", currentLang), it)) }
+        }
+    }
+
+    val trainMetrics = remember(specs?.trains, currentLang) {
+        val t = specs?.trains ?: return@remember emptyList()
         buildList {
             t.count?.let { add(SpecMetricCell(tr("SPEC_TRAINS_COUNT", currentLang), it.toString())) }
             t.carsPerTrain?.let { add(SpecMetricCell(tr("SPEC_CARS_PER_TRAIN", currentLang), it.toString())) }
@@ -1058,6 +1260,9 @@ private fun TechnicalSpecsCard(
         }
     }
 
+    val elements = specs?.elements.orEmpty()
+    val hasExpandableContent = secondaryMetrics.isNotEmpty() || trainMetrics.isNotEmpty() || elements.isNotEmpty()
+
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1070,22 +1275,27 @@ private fun TechnicalSpecsCard(
 
         DetailSectionCard {
 
-        if (metaLine.isNotBlank()) {
-            Text(
-                text = metaLine,
-                fontFamily = Outfit,
-                fontWeight = FontWeight.Medium,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                color = TextSecondary,
-            )
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (topPairSpecs.isNotEmpty()) {
+                SpecsMetricGrid(metrics = topPairSpecs)
+            }
+
+            fullWidthSpecs.forEach { cell ->
+                SpecMetricBox(
+                    item = cell,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            if (primaryMetrics.isNotEmpty()) {
+                SpecsMetricGrid(metrics = primaryMetrics)
+            }
         }
 
-        if (primaryMetrics.isNotEmpty()) {
-            SpecsMetricGrid(metrics = primaryMetrics)
-        }
-
-        if (specs.hasExpandableDetails()) {
+        if (hasExpandableContent) {
             AnimatedVisibility(
                 visible = expanded,
                 enter = expandVertically() + fadeIn(),
@@ -1093,61 +1303,35 @@ private fun TechnicalSpecsCard(
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (secondaryMetrics.isNotEmpty()) {
-                        HorizontalDivider(color = CardBorderColor)
+                        QueueHubSectionHeaderDivider(
+                            title = tr("RIDE_DETAIL_MORE_DATA_TITLE", currentLang),
+                        )
                         SpecsMetricGrid(metrics = secondaryMetrics)
                     }
 
                     if (trainMetrics.isNotEmpty()) {
-                        HorizontalDivider(color = CardBorderColor)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DirectionsTransit,
-                                contentDescription = null,
-                                tint = GoldAccent,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = tr("RIDE_DETAIL_TRAINS_TITLE", currentLang),
-                                fontFamily = Outfit,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                color = TextPrimary,
-                            )
-                        }
+                        QueueHubSectionHeaderDivider(
+                            title = tr("RIDE_DETAIL_TRAINS_TITLE", currentLang),
+                            icon = Icons.Rounded.DirectionsTransit,
+                            iconTint = GoldAccent,
+                        )
                         SpecsMetricGrid(metrics = trainMetrics)
                     }
 
-                    if (specs.elements.isNotEmpty()) {
-                        HorizontalDivider(color = CardBorderColor)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Route,
-                                contentDescription = null,
-                                tint = CyanAccent,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = tr("RIDE_DETAIL_ELEMENTS_TITLE", currentLang),
-                                fontFamily = Outfit,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                color = TextPrimary,
-                            )
-                        }
+                    if (elements.isNotEmpty()) {
+                        QueueHubSectionHeaderDivider(
+                            title = tr("RIDE_DETAIL_ELEMENTS_TITLE", currentLang),
+                            icon = Icons.Rounded.Route,
+                            iconTint = CyanAccent,
+                        )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            specs.elements.forEachIndexed { idx, element ->
+                            elements.forEachIndexed { idx, element ->
                                 Row(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(10.dp))
@@ -1213,48 +1397,95 @@ private fun TechnicalSpecsCard(
 }
 
 @Composable
-private fun SpecsMetricGrid(metrics: List<SpecMetricCell>) {
-    val rows = remember(metrics) { metrics.chunked(2) }
+private fun SpecMetricBox(
+    item: SpecMetricCell,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(CardSubtleBgColor)
+            .border(1.dp, item.borderColor, RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+    ) {
+        Text(
+            text = item.label,
+            fontFamily = Outfit,
+            fontWeight = FontWeight.Normal,
+            fontSize = 10.sp,
+            lineHeight = 13.sp,
+            color = TextMuted,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (item.icon != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = null,
+                    tint = item.iconTint,
+                    modifier = Modifier.size(13.dp),
+                )
+                Text(
+                    text = item.value,
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                    color = item.valueColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Text(
+                text = item.value,
+                fontFamily = Outfit,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.sp,
+                lineHeight = 16.sp,
+                color = item.valueColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpecsMetricGrid(
+    metrics: List<SpecMetricCell>,
+    columns: Int = 2,
+) {
+    val rows = remember(metrics, columns) { metrics.chunked(columns) }
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         rows.forEach { rowItems ->
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 rowItems.forEach { item ->
-                    Column(
+                    SpecMetricBox(
+                        item = item,
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(CardSubtleBgColor)
-                            .padding(horizontal = 11.dp, vertical = 9.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = item.label,
-                            fontFamily = Outfit,
-                            fontWeight = FontWeight.Normal,
-                            fontSize = 11.sp,
-                            color = TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = item.value,
-                            fontFamily = Outfit,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp,
-                            color = TextPrimary,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                            .fillMaxHeight(),
+                    )
                 }
-                if (rowItems.size == 1) {
-                    Spacer(modifier = Modifier.weight(1f))
+                val emptySlots = columns - rowItems.size
+                if (emptySlots > 0) {
+                    repeat(emptySlots) {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -1927,16 +2158,60 @@ private fun WhenToRideCard(
     currentLang: AppLanguage,
 ) {
     val minSuffix = tr("NOTIF_MINUTES", currentLang).ifBlank { "min" }
+    val uriHandler = LocalUriHandler.current
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        QueueHubSectionHeaderDivider(
-            title = tr("RIDE_DETAIL_WHEN_TO_RIDE_TITLE", currentLang),
-            icon = Icons.Rounded.AccessTime,
-            iconTint = GoldAccent,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            QueueHubSectionHeaderDivider(
+                title = tr("RIDE_DETAIL_WHEN_TO_RIDE_TITLE", currentLang),
+                modifier = Modifier.weight(1f),
+                icon = Icons.Rounded.AccessTime,
+                iconTint = GoldAccent,
+            )
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Surface(
+                onClick = {
+                    try {
+                        uriHandler.openUri("https://park.fan")
+                    } catch (_: Exception) {
+                        // Ignorar si no hay navegador disponible
+                    }
+                },
+                color = Color(0xFF1E2135),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.28f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "Almanac AI · park.fan",
+                        fontFamily = Outfit,
+                        color = GoldAccent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "park.fan",
+                        tint = GoldAccent.copy(alpha = 0.85f),
+                        modifier = Modifier.size(11.dp),
+                    )
+                }
+            }
+        }
 
         DetailSectionCard {
 
@@ -2132,6 +2407,9 @@ private fun DynamicAttributionFooter(
             if (pf != null && (pf.hourlyForecast.isNotEmpty() || pf.hasRecommendations() || pf.reliability30d?.hasMeaningfulData() == true)) {
                 add("Park.fan" to "https://park.fan")
             }
+            if (bundle.googleRating != null) {
+                add("Google" to "https://maps.google.com")
+            }
         }.distinctBy { it.first }
     }
     if (sources.isEmpty()) return
@@ -2276,6 +2554,14 @@ private fun PreviewAttractionDetailFull() {
         status = RideStatus.OPERATING,
     )
     val bundle = AttractionDetailBundle(
+        googleRating = AttractionGoogleRating(
+            canonicalKey = "batman gotham city escape",
+            name = "Batman Gotham City Escape",
+            googlePlaceName = "Batman Gotham City Escape",
+            rating = 4.8f,
+            userRatingCount = 1842,
+            googleMapsUri = "https://maps.google.com",
+        ),
         specs = AttractionSpecs(
             canonicalKey = "batman gotham city escape",
             name = "Batman Gotham City Escape",

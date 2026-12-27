@@ -2329,6 +2329,10 @@ object RideFilterHelper {
         }
     }
 
+    fun getRideSpecs(park: ThemePark, rideName: String): RideSpecs? {
+        return getSpecs(park, rideName)
+    }
+
     fun getZoneForRide(park: ThemePark, rideName: String): String {
         return getSpecs(park, rideName)?.zone ?: park.displayName
     }

@@ -629,4 +629,46 @@ class AttractionDetailRepositoryTest {
         assertEquals(320, day.operatingMinutes)
         assertEquals(40, day.downMinutes)
     }
+
+    @Test
+    fun parseRatingsDocument_and_resolveRatingForRide_workAndFilterInvalidEntries() {
+        val raw = mapOf<String, Any>(
+            "parkId" to "warner",
+            "attractions" to mapOf(
+                "batman gotham city escape" to mapOf(
+                    "name" to "Batman Gotham City Escape",
+                    "googlePlaceName" to "Batman Gotham City Escape",
+                    "rating" to 4.8,
+                    "userRatingCount" to 1842L,
+                    "placeId" to "ChIJ_test_123",
+                    "googleMapsUri" to "https://maps.google.com/?cid=12345",
+                ),
+                "invalid_zero_rating" to mapOf(
+                    "name" to "Broken",
+                    "rating" to 0.0,
+                    "userRatingCount" to 10L,
+                ),
+            ),
+        )
+
+        val parsed = parseRatingsDocument(raw)
+        assertEquals(1, parsed.size)
+
+        val resolved = resolveRatingForRide(
+            ratings = parsed,
+            candidates = listOf("batman gotham city escape"),
+        )
+        assertNotNull(resolved)
+        assertEquals(4.8f, resolved!!.rating, 0.01f)
+        assertEquals(1842, resolved.userRatingCount)
+        assertEquals("https://maps.google.com/?cid=12345", resolved.googleMapsUri)
+
+        // También debe emparejar por nombre parcial descriptivo
+        val resolvedPartial = resolveRatingForRide(
+            ratings = parsed,
+            candidates = listOf("batman gotham city"),
+        )
+        assertNotNull(resolvedPartial)
+        assertEquals("ChIJ_test_123", resolvedPartial!!.placeId)
+    }
 }

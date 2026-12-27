@@ -303,6 +303,21 @@ data class RideAvailabilitySummary(
 }
 
 // =========================================================================
+// CAPA 4: Valoraciones de Google Maps por atracción (park_attraction_ratings/{parkId})
+// =========================================================================
+
+@Keep
+data class AttractionGoogleRating(
+    val canonicalKey: String = "",
+    val name: String = "",
+    val googlePlaceName: String? = null,
+    val rating: Float,
+    val userRatingCount: Int = 0,
+    val placeId: String? = null,
+    val googleMapsUri: String? = null,
+)
+
+// =========================================================================
 // Estado consolidado para AttractionDetailBottomSheet
 // =========================================================================
 
@@ -314,6 +329,7 @@ data class AttractionDetailBundle(
     val availability: RideAvailabilitySummary = RideAvailabilitySummary(),
     val trackerEntry: RideStatusTrackerEntry? = null,
     val mergedReliability30d: Reliability30dSummary? = null,
+    val googleRating: AttractionGoogleRating? = null,
     val parkTodayDate: String = "",
     val isLoading: Boolean = false,
 ) {
@@ -324,6 +340,7 @@ data class AttractionDetailBundle(
     val hasAnyExtraContent: Boolean
         get() = !specs?.imageUrl.isNullOrBlank() ||
             (specs?.hasTechnicalContent() == true) ||
+            googleRating != null ||
             availability.hasChartData() ||
             availability.currentStopNotice != null ||
             (parkFanStats?.hourlyForecast?.isNotEmpty() == true) ||

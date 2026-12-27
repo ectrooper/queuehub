@@ -28,6 +28,7 @@ class AttractionDetailRepository(
         private const val COLLECTION_STATS = "park_attraction_stats"
         private const val COLLECTION_RIDES_DAILY = "park_rides_daily_history"
         private const val COLLECTION_STATUS_TRACKER = "park_rides_status_tracker"
+        private const val COLLECTION_RATINGS = "park_attraction_ratings"
 
         private const val STATS_CACHE_TTL_MS = 60L * 60L * 1000L // 60 min
         private const val LIVE_HISTORY_CACHE_TTL_MS = 5L * 60L * 1000L // 5 min
@@ -39,6 +40,7 @@ class AttractionDetailRepository(
     private val statsCache = ConcurrentHashMap<String, TimedCache<Map<String, ParkFanAttractionStats>>>()
     private val dailyHistoryCache = ConcurrentHashMap<String, TimedCache<ParsedParkDailyRidesHistory>>()
     private val statusTrackerCache = ConcurrentHashMap<String, TimedCache<Map<String, RideStatusTrackerEntry>>>()
+    private val ratingsCache = ConcurrentHashMap<String, Map<String, AttractionGoogleRating>>()
 
     suspend fun loadAttractionDetail(
         park: ThemePark,
@@ -55,11 +57,13 @@ class AttractionDetailRepository(
         val statsDeferred = async { fetchParkStats(park.id, forceRefresh) }
         val dailyDeferred = async { fetchParkDailyRides(park.id, todayDate, forceRefresh) }
         val trackerDeferred = async { fetchParkStatusTracker(park.id, forceRefresh) }
+        val ratingsDeferred = async { fetchParkRatings(park.id, forceRefresh) }
 
         val specsDoc = specsDeferred.await()
         val statsMap = statsDeferred.await()
         val dailyDoc = dailyDeferred.await()
         val trackerMap = trackerDeferred.await()
+        val ratingsMap = ratingsDeferred.await()
 
         val candidates = buildRideMatchCandidates(ride.name, park)
         val matchedSpecs = resolveSpecsForRide(
@@ -127,6 +131,11 @@ class AttractionDetailRepository(
             parkReportsDownInParkFan = parkReportsDownInParkFan,
         )
 
+        val matchedRating = resolveRatingForRide(
+            ratings = ratingsMap,
+            candidates = extraAliases,
+        )
+
         AttractionDetailBundle(
             specs = matchedSpecs,
             specsAttribution = specsDoc?.attribution,
@@ -134,6 +143,7 @@ class AttractionDetailRepository(
             availability = availability,
             trackerEntry = matchedTracker,
             mergedReliability30d = mergedReliability30d,
+            googleRating = matchedRating,
             parkTodayDate = todayDate,
             isLoading = false,
         )
@@ -143,6 +153,7 @@ class AttractionDetailRepository(
         specsCache.remove(parkId)
         statsCache.remove(parkId)
         statusTrackerCache.remove(parkId)
+        ratingsCache.remove(parkId)
         dailyHistoryCache.keys.filter { it.startsWith("${parkId}_") }.forEach { dailyHistoryCache.remove(it) }
     }
 
@@ -217,6 +228,24 @@ class AttractionDetailRepository(
             parsed
         } catch (_: Exception) {
             statusTrackerCache[parkId]?.value.orEmpty()
+        }
+    }
+
+    private suspend fun fetchParkRatings(
+        parkId: String,
+        forceRefresh: Boolean,
+    ): Map<String, AttractionGoogleRating> {
+        if (!forceRefresh) {
+            ratingsCache[parkId]?.let { return it }
+        }
+        return try {
+            val snap = firestoreProvider().collection(COLLECTION_RATINGS).document(parkId).get().await()
+            val data = snap.data ?: return emptyMap()
+            val parsed = parseRatingsDocument(data)
+            ratingsCache[parkId] = parsed
+            parsed
+        } catch (_: Exception) {
+            ratingsCache[parkId].orEmpty()
         }
     }
 }
@@ -323,6 +352,31 @@ fun resolveTrackerEntry(
     }
     for (key in candidates) {
         entries.values.firstOrNull { normalizeRideKey(it.name) == key }?.let { return it }
+    }
+    return null
+}
+
+fun resolveRatingForRide(
+    ratings: Map<String, AttractionGoogleRating>,
+    candidates: List<String>,
+): AttractionGoogleRating? {
+    if (ratings.isEmpty()) return null
+    for (key in candidates) {
+        ratings[key]?.let { return it }
+    }
+    for (key in candidates) {
+        ratings.values.firstOrNull { entry ->
+            normalizeRideKey(entry.name) == key ||
+                entry.googlePlaceName?.let { normalizeRideKey(it) == key } == true
+        }?.let { return it }
+    }
+    for (key in candidates.filter { it.length >= 5 }) {
+        ratings.values.firstOrNull { entry ->
+            val nameKey = normalizeRideKey(entry.name)
+            val placeKey = entry.googlePlaceName?.let { normalizeRideKey(it) }.orEmpty()
+            (nameKey.length >= 5 && (nameKey.contains(key) || key.contains(nameKey))) ||
+                (placeKey.length >= 5 && (placeKey.contains(key) || key.contains(placeKey)))
+        }?.let { return it }
     }
     return null
 }
@@ -1287,6 +1341,33 @@ fun parseStatusTrackerDocument(raw: Map<String, Any>): Map<String, RideStatusTra
             lastOperatingTime = m["lastOperatingTime"] as? String,
             observedTransition = (m["observedTransition"] as? Boolean) ?: false,
             recent30d = parsedH30,
+        )
+    }
+    return result
+}
+
+@Suppress("UNCHECKED_CAST")
+fun parseRatingsDocument(raw: Map<String, Any>): Map<String, AttractionGoogleRating> {
+    val rawAttractions = raw["attractions"] as? Map<String, Any> ?: emptyMap()
+    val result = LinkedHashMap<String, AttractionGoogleRating>()
+
+    for ((rawKey, value) in rawAttractions) {
+        val m = value as? Map<String, Any> ?: continue
+        val key = normalizeRideKey(rawKey).ifEmpty { normalizeRideKey(m["name"] as? String ?: "") }
+        if (key.isEmpty()) continue
+
+        val ratingVal = (m["rating"] as? Number)?.toFloat() ?: continue
+        if (ratingVal < 1.0f || ratingVal > 5.0f) continue
+        val countVal = (m["userRatingCount"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
+
+        result[key] = AttractionGoogleRating(
+            canonicalKey = key,
+            name = (m["name"] as? String).orEmpty(),
+            googlePlaceName = m["googlePlaceName"] as? String,
+            rating = ratingVal,
+            userRatingCount = countVal,
+            placeId = m["placeId"] as? String,
+            googleMapsUri = m["googleMapsUri"] as? String,
         )
     }
     return result
