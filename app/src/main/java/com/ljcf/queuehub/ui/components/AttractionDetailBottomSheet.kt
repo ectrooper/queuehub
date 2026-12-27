@@ -685,10 +685,10 @@ private fun HeaderTagChip(
 ) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color(0xCC1C1E30))
-            .border(1.dp, tint.copy(alpha = 0.28f), RoundedCornerShape(50))
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xCC1E2135))
+            .border(1.dp, tint.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -744,9 +744,9 @@ private fun LiveStatusRow(
     ) {
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(50))
+                .clip(RoundedCornerShape(12.dp))
                 .background(statusColor.copy(alpha = 0.18f))
-                .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(50))
+                .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                 .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -786,8 +786,9 @@ private fun LiveStatusRow(
             }
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(CardSubtleBgColor)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF1E2135))
+                    .border(1.dp, Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp))
                     .padding(horizontal = 9.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -911,7 +912,7 @@ private fun QuickActionsRow(
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = 48.dp),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(
                 containerColor = GoldAccent,
                 contentColor = Color(0xFF131524),
@@ -939,10 +940,10 @@ private fun QuickActionsRow(
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = 48.dp),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(12.dp),
             border = BorderStroke(1.dp, GoldAccent.copy(alpha = 0.45f)),
             colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = CardBgColor,
+                containerColor = Color(0xFF1E2135),
                 contentColor = TextPrimary,
             ),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
@@ -1057,12 +1058,17 @@ private fun TechnicalSpecsCard(
         }
     }
 
-    DetailSectionCard {
-        SectionHeader(
-            icon = Icons.Rounded.Speed,
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        QueueHubSectionHeaderDivider(
             title = tr("RIDE_DETAIL_SPECS_TITLE", currentLang),
-            accent = GoldAccent,
+            icon = Icons.Rounded.Speed,
+            iconTint = GoldAccent,
         )
+
+        DetailSectionCard {
 
         if (metaLine.isNotBlank()) {
             Text(
@@ -1202,6 +1208,7 @@ private fun TechnicalSpecsCard(
                 )
             }
         }
+        }
     }
 }
 
@@ -1297,12 +1304,17 @@ private fun AvailabilityAndChartCard(
         availability.maxWaitToday != null ||
         availability.availabilityPercentage != null
 
-    DetailSectionCard {
-        SectionHeader(
-            icon = Icons.AutoMirrored.Rounded.ShowChart,
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        QueueHubSectionHeaderDivider(
             title = tr("RIDE_DETAIL_AVAILABILITY_TITLE", currentLang),
-            accent = CyanAccent,
+            icon = Icons.AutoMirrored.Rounded.ShowChart,
+            iconTint = CyanAccent,
         )
+
+        DetailSectionCard {
 
         if (hasKpis) {
             Row(
@@ -1473,6 +1485,7 @@ private fun AvailabilityAndChartCard(
                     color = TextSecondary,
                 )
             }
+        }
         }
     }
 }
@@ -1915,12 +1928,17 @@ private fun WhenToRideCard(
 ) {
     val minSuffix = tr("NOTIF_MINUTES", currentLang).ifBlank { "min" }
 
-    DetailSectionCard {
-        SectionHeader(
-            icon = Icons.Rounded.AccessTime,
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        QueueHubSectionHeaderDivider(
             title = tr("RIDE_DETAIL_WHEN_TO_RIDE_TITLE", currentLang),
-            accent = GoldAccent,
+            icon = Icons.Rounded.AccessTime,
+            iconTint = GoldAccent,
         )
+
+        DetailSectionCard {
 
         // Mejores horas hoy
         if (stats.bestVisitTimes.isNotEmpty()) {
@@ -2027,6 +2045,7 @@ private fun WhenToRideCard(
                     )
                 }
             }
+        }
         }
     }
 }
@@ -2180,40 +2199,6 @@ private fun DetailSectionCard(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         content()
-    }
-}
-
-@Composable
-private fun SectionHeader(
-    icon: ImageVector,
-    title: String,
-    accent: Color,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(accent.copy(alpha = 0.16f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = accent,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-        Text(
-            text = title,
-            fontFamily = Outfit,
-            fontWeight = FontWeight.Bold,
-            fontSize = 15.sp,
-            color = TextPrimary,
-        )
     }
 }
 

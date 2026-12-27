@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import kotlin.time.Duration.Companion.milliseconds
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -1006,7 +1007,13 @@ fun ParkStatisticsBottomSheet(
 
                         val statsUriHandler = LocalUriHandler.current
                         Surface(
-                            onClick = { runCatching { statsUriHandler.openUri("https://park.fan") } },
+                            onClick = {
+                                try {
+                                    statsUriHandler.openUri("https://park.fan")
+                                } catch (_: Exception) {
+                                    // Ignorar si no hay navegador disponible
+                                }
+                            },
                             color = Color(0xFF1E2135),
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, Color(0xFFFFD54F).copy(alpha = 0.28f))
@@ -3239,7 +3246,9 @@ private fun WeeklyTrendSection(
 @Composable
 fun QueueHubSectionHeaderDivider(
     title: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    iconTint: Color = Color(0xFFFFD54F),
 ) {
     val solidGold = Color(0xFFFFD54F)
     Row(
@@ -3272,14 +3281,29 @@ fun QueueHubSectionHeaderDivider(
 
         Spacer(modifier = Modifier.width(6.dp))
 
-        Text(
-            text = title.uppercase(),
-            fontSize = 9.5.sp,
-            fontFamily = Outfit,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFFFFD54F).copy(alpha = 0.65f),
-            letterSpacing = 1.sp
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint.copy(alpha = 0.9f),
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Text(
+                text = title.uppercase(),
+                fontSize = 9.5.sp,
+                fontFamily = Outfit,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFFFD54F).copy(alpha = 0.65f),
+                letterSpacing = 1.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
 
         Spacer(modifier = Modifier.width(6.dp))
 

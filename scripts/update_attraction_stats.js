@@ -2,7 +2,7 @@ const admin = require('firebase-admin');
 
 // =========================================================================
 // Argumentos CLI:
-//   --region=eu1|eu2|us|eu|all   Filtra por lote regional (por defecto: all)
+//   --region=eu1a|eu1b|eu2a|eu2b|us1|us2|eu1|eu2|us|eu|all
 //   --park=warner,portaventura   Filtra uno o varios parques por park.id
 //   --only-open                  Solo procesa parques con status OPERATING en park.fan
 //   --dry-run                    Simula sin escribir en Firestore
@@ -33,9 +33,9 @@ const USER_AGENT = 'QueueHub/2.2 (mailto:queuehub.inc@gmail.com)';
 const PARK_FAN_API_KEY = (process.env.PARK_FAN_API_KEY || '').trim();
 const PARK_FAN_BASE = 'https://api.park.fan';
 
-// Concurrencia moderada + pequeño ritmo para respetar límites por minuto y 1.000 req/h sin 429
-const ATTRACTION_CONCURRENCY = 3;
-const REQUEST_GAP_MS = 220;
+// Concurrencia suave + ritmo estable para respetar el límite de 500 req/h y el burst por minuto sin 429
+const ATTRACTION_CONCURRENCY = 2;
+const REQUEST_GAP_MS = 350;
 
 if (!PARK_FAN_API_KEY) {
     console.error('ERROR: No se ha encontrado la variable PARK_FAN_API_KEY');
@@ -58,59 +58,65 @@ if (!DRY_RUN) {
 }
 
 // =========================================================================
-// Los 45 parques de Queue Hub disponibles en park.fan (divididos en 3 lotes < 750 req/lote)
+// Los 45 parques de Queue Hub disponibles en park.fan (divididos en 6 lotes <= 425 req/lote para el tope de 500 req/h)
 // =========================================================================
 const PARKS_DATA = [
-    // --- Lote eu1: España, Francia, Italia, Reino Unido (15 parques) ---
-    { id: 'warner', region: 'eu1', parkFanPath: 'v1/parks/europe/spain/san-martin-de-la-vega/parque-warner-madrid' },
-    { id: 'portaventura', region: 'eu1', parkFanPath: 'v1/parks/europe/spain/vila-seca/portaventura-park' },
-    { id: 'pam', region: 'eu1', parkFanPath: 'v1/parks/europe/spain/madrid/parque-de-atracciones-de-madrid' },
-    { id: 'ferrariland', region: 'eu1', parkFanPath: 'v1/parks/europe/spain/vila-seca/ferrari-land' },
-    { id: 'dlp', region: 'eu1', parkFanPath: 'v1/parks/europe/france/paris/disneyland-park' },
-    { id: 'daw', region: 'eu1', parkFanPath: 'v1/parks/europe/france/paris/disney-adventure-world' },
-    { id: 'parcasterix', region: 'eu1', parkFanPath: 'v1/parks/europe/france/plailly/parc-asterix' },
-    { id: 'walibi_ra', region: 'eu1', parkFanPath: 'v1/parks/europe/france/lyon/walibi-rhone-alpes' },
-    { id: 'gardaland', region: 'eu1', parkFanPath: 'v1/parks/europe/italy/ronchi/gardaland' },
-    { id: 'mirabilandia', region: 'eu1', parkFanPath: 'v1/parks/europe/italy/ravenna/mirabilandia' },
-    { id: 'altontowers', region: 'eu1', parkFanPath: 'v1/parks/europe/united-kingdom/farley/alton-towers' },
-    { id: 'thorpe', region: 'eu1', parkFanPath: 'v1/parks/europe/united-kingdom/chertsey/thorpe-park' },
-    { id: 'chessington', region: 'eu1', parkFanPath: 'v1/parks/europe/united-kingdom/chessington/chessington-world-of-adventures' },
-    { id: 'paultons', region: 'eu1', parkFanPath: 'v1/parks/europe/united-kingdom/havant/paultons-park' },
-    { id: 'blackpool', region: 'eu1', parkFanPath: 'v1/parks/europe/united-kingdom/blackpool/blackpool-pleasure-beach' },
+    // --- Lote eu1a: España y Francia (8 parques, ~310 req) ---
+    { id: 'warner', region: 'eu1a', parkFanPath: 'v1/parks/europe/spain/san-martin-de-la-vega/parque-warner-madrid' },
+    { id: 'portaventura', region: 'eu1a', parkFanPath: 'v1/parks/europe/spain/vila-seca/portaventura-park' },
+    { id: 'pam', region: 'eu1a', parkFanPath: 'v1/parks/europe/spain/madrid/parque-de-atracciones-de-madrid' },
+    { id: 'ferrariland', region: 'eu1a', parkFanPath: 'v1/parks/europe/spain/vila-seca/ferrari-land' },
+    { id: 'dlp', region: 'eu1a', parkFanPath: 'v1/parks/europe/france/paris/disneyland-park' },
+    { id: 'daw', region: 'eu1a', parkFanPath: 'v1/parks/europe/france/paris/disney-adventure-world' },
+    { id: 'parcasterix', region: 'eu1a', parkFanPath: 'v1/parks/europe/france/plailly/parc-asterix' },
+    { id: 'walibi_ra', region: 'eu1a', parkFanPath: 'v1/parks/europe/france/lyon/walibi-rhone-alpes' },
 
-    // --- Lote eu2: Alemania, Benelux, Polonia, Suecia (15 parques) ---
-    { id: 'efteling', region: 'eu2', parkFanPath: 'v1/parks/europe/netherlands/kaatsheuvel/efteling' },
-    { id: 'phantasialand', region: 'eu2', parkFanPath: 'v1/parks/europe/germany/bruehl/phantasialand' },
-    { id: 'europapark', region: 'eu2', parkFanPath: 'v1/parks/europe/germany/rust/europa-park' },
-    { id: 'walibi_holland', region: 'eu2', parkFanPath: 'v1/parks/europe/netherlands/biddinghuizen/walibi-holland' },
-    { id: 'walibibelgium', region: 'eu2', parkFanPath: 'v1/parks/europe/belgium/wavre/walibi-belgium' },
-    { id: 'movie_park_ger', region: 'eu2', parkFanPath: 'v1/parks/europe/germany/bottrop/movie-park-germany' },
-    { id: 'plopsa_de', region: 'eu2', parkFanPath: 'v1/parks/europe/germany/hassloch/plopsaland-deutschland' },
-    { id: 'plopsa_belg', region: 'eu2', parkFanPath: 'v1/parks/europe/belgium/de-panne/plopsaland-belgium' },
-    { id: 'bobbejaanland', region: 'eu2', parkFanPath: 'v1/parks/europe/belgium/kasterlee/bobbejaanland' },
-    { id: 'toverland', region: 'eu2', parkFanPath: 'v1/parks/europe/netherlands/sevenum/attractiepark-toverland' },
-    { id: 'energylandia', region: 'eu2', parkFanPath: 'v1/parks/europe/poland/zator/energylandia' },
-    { id: 'heide', region: 'eu2', parkFanPath: 'v1/parks/europe/germany/soltau/heide-park' },
-    { id: 'hansa', region: 'eu2', parkFanPath: 'v1/parks/europe/germany/sierksdorf/hansa-park' },
-    { id: 'bellewaerde', region: 'eu2', parkFanPath: 'v1/parks/europe/belgium/ieper/bellewaerde' },
-    { id: 'liseberg', region: 'eu2', parkFanPath: 'v1/parks/europe/sweden/gothenburg/liseberg' },
+    // --- Lote eu1b: Italia y Reino Unido (7 parques, ~305 req) ---
+    { id: 'gardaland', region: 'eu1b', parkFanPath: 'v1/parks/europe/italy/ronchi/gardaland' },
+    { id: 'mirabilandia', region: 'eu1b', parkFanPath: 'v1/parks/europe/italy/ravenna/mirabilandia' },
+    { id: 'altontowers', region: 'eu1b', parkFanPath: 'v1/parks/europe/united-kingdom/farley/alton-towers' },
+    { id: 'thorpe', region: 'eu1b', parkFanPath: 'v1/parks/europe/united-kingdom/chertsey/thorpe-park' },
+    { id: 'chessington', region: 'eu1b', parkFanPath: 'v1/parks/europe/united-kingdom/chessington/chessington-world-of-adventures' },
+    { id: 'paultons', region: 'eu1b', parkFanPath: 'v1/parks/europe/united-kingdom/havant/paultons-park' },
+    { id: 'blackpool', region: 'eu1b', parkFanPath: 'v1/parks/europe/united-kingdom/blackpool/blackpool-pleasure-beach' },
 
-    // --- Lote us: Estados Unidos y Canadá (15 parques) ---
-    { id: 'universal_hollywood', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/los-angeles/universal-studios-hollywood' },
-    { id: 'silver_dollar_city', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/branson/silver-dollar-city' },
-    { id: 'dlc', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/anaheim/disneyland-park' },
-    { id: 'dca', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/anaheim/disney-california-adventure-park' },
-    { id: 'dmk', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/orlando/magic-kingdom-park' },
-    { id: 'epcot', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/orlando/epcot' },
-    { id: 'dhs', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/orlando/disneys-hollywood-studios' },
-    { id: 'dak', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/orlando/disneys-animal-kingdom-theme-park' },
-    { id: 'epic_universe', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/orlando/universal-epic-universe' },
-    { id: 'usf', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/orlando/universal-studios-florida' },
-    { id: 'islands_adventure', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/orlando/universal-islands-of-adventure' },
-    { id: 'seaworld_orl', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/orlando/seaworld-orlando' },
-    { id: 'bg_tampa', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/tampa/busch-gardens-tampa' },
-    { id: 'dollywood', region: 'us', parkFanPath: 'v1/parks/north-america/united-states/pigeon-forge/dollywood' },
-    { id: 'canadaw', region: 'us', parkFanPath: 'v1/parks/north-america/canada/vaughan/canadas-wonderland' }
+    // --- Lote eu2a: Centroeuropa / Benelux A (8 parques, ~421 req) ---
+    { id: 'efteling', region: 'eu2a', parkFanPath: 'v1/parks/europe/netherlands/kaatsheuvel/efteling' },
+    { id: 'phantasialand', region: 'eu2a', parkFanPath: 'v1/parks/europe/germany/bruehl/phantasialand' },
+    { id: 'europapark', region: 'eu2a', parkFanPath: 'v1/parks/europe/germany/rust/europa-park' },
+    { id: 'walibi_holland', region: 'eu2a', parkFanPath: 'v1/parks/europe/netherlands/biddinghuizen/walibi-holland' },
+    { id: 'walibibelgium', region: 'eu2a', parkFanPath: 'v1/parks/europe/belgium/wavre/walibi-belgium' },
+    { id: 'movie_park_ger', region: 'eu2a', parkFanPath: 'v1/parks/europe/germany/bottrop/movie-park-germany' },
+    { id: 'plopsa_de', region: 'eu2a', parkFanPath: 'v1/parks/europe/germany/hassloch/plopsaland-deutschland' },
+    { id: 'plopsa_belg', region: 'eu2a', parkFanPath: 'v1/parks/europe/belgium/de-panne/plopsaland-belgium' },
+
+    // --- Lote eu2b: Centroeuropa / Polonia / Suecia B (7 parques, ~409 req) ---
+    { id: 'bobbejaanland', region: 'eu2b', parkFanPath: 'v1/parks/europe/belgium/kasterlee/bobbejaanland' },
+    { id: 'toverland', region: 'eu2b', parkFanPath: 'v1/parks/europe/netherlands/sevenum/attractiepark-toverland' },
+    { id: 'energylandia', region: 'eu2b', parkFanPath: 'v1/parks/europe/poland/zator/energylandia' },
+    { id: 'heide', region: 'eu2b', parkFanPath: 'v1/parks/europe/germany/soltau/heide-park' },
+    { id: 'hansa', region: 'eu2b', parkFanPath: 'v1/parks/europe/germany/sierksdorf/hansa-park' },
+    { id: 'bellewaerde', region: 'eu2b', parkFanPath: 'v1/parks/europe/belgium/ieper/bellewaerde' },
+    { id: 'liseberg', region: 'eu2b', parkFanPath: 'v1/parks/europe/sweden/gothenburg/liseberg' },
+
+    // --- Lote us1: Estados Unidos A (9 parques, ~305 req) ---
+    { id: 'universal_hollywood', region: 'us1', parkFanPath: 'v1/parks/north-america/united-states/los-angeles/universal-studios-hollywood' },
+    { id: 'silver_dollar_city', region: 'us1', parkFanPath: 'v1/parks/north-america/united-states/branson/silver-dollar-city' },
+    { id: 'dlc', region: 'us1', parkFanPath: 'v1/parks/north-america/united-states/anaheim/disneyland-park' },
+    { id: 'dca', region: 'us1', parkFanPath: 'v1/parks/north-america/united-states/anaheim/disney-california-adventure-park' },
+    { id: 'dmk', region: 'us1', parkFanPath: 'v1/parks/north-america/united-states/orlando/magic-kingdom-park' },
+    { id: 'epcot', region: 'us1', parkFanPath: 'v1/parks/north-america/united-states/orlando/epcot' },
+    { id: 'dhs', region: 'us1', parkFanPath: 'v1/parks/north-america/united-states/orlando/disneys-hollywood-studios' },
+    { id: 'dak', region: 'us1', parkFanPath: 'v1/parks/north-america/united-states/orlando/disneys-animal-kingdom-theme-park' },
+    { id: 'epic_universe', region: 'us1', parkFanPath: 'v1/parks/north-america/united-states/orlando/universal-epic-universe' },
+
+    // --- Lote us2: Estados Unidos B y Canadá (6 parques, ~285 req) ---
+    { id: 'usf', region: 'us2', parkFanPath: 'v1/parks/north-america/united-states/orlando/universal-studios-florida' },
+    { id: 'islands_adventure', region: 'us2', parkFanPath: 'v1/parks/north-america/united-states/orlando/universal-islands-of-adventure' },
+    { id: 'seaworld_orl', region: 'us2', parkFanPath: 'v1/parks/north-america/united-states/orlando/seaworld-orlando' },
+    { id: 'bg_tampa', region: 'us2', parkFanPath: 'v1/parks/north-america/united-states/tampa/busch-gardens-tampa' },
+    { id: 'dollywood', region: 'us2', parkFanPath: 'v1/parks/north-america/united-states/pigeon-forge/dollywood' },
+    { id: 'canadaw', region: 'us2', parkFanPath: 'v1/parks/north-america/canada/vaughan/canadas-wonderland' }
 ];
 
 // =========================================================================
@@ -635,7 +641,10 @@ function selectParks() {
         return PARKS_DATA.filter(p => PARK_FILTERS.has(p.id.toLowerCase()));
     }
     if (REGION_FILTER === 'all') return PARKS_DATA;
-    if (REGION_FILTER === 'eu') return PARKS_DATA.filter(p => p.region === 'eu1' || p.region === 'eu2');
+    if (REGION_FILTER === 'eu') return PARKS_DATA.filter(p => p.region.startsWith('eu'));
+    if (REGION_FILTER === 'eu1') return PARKS_DATA.filter(p => p.region === 'eu1a' || p.region === 'eu1b');
+    if (REGION_FILTER === 'eu2') return PARKS_DATA.filter(p => p.region === 'eu2a' || p.region === 'eu2b');
+    if (REGION_FILTER === 'us') return PARKS_DATA.filter(p => p.region === 'us1' || p.region === 'us2');
     return PARKS_DATA.filter(p => p.region === REGION_FILTER);
 }
 

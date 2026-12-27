@@ -4298,7 +4298,13 @@ fun DeveloperSettingsContent(
                             CreditLinkCard(
                                 domain = source.domain,
                                 description = TranslationProvider.translate(source.descriptionKey, currentLang),
-                                onClick = { runCatching { uriHandler.openUri(source.url) } }
+                                onClick = {
+                                    try {
+                                        uriHandler.openUri(source.url)
+                                    } catch (_: Exception) {
+                                        // Ignorar si no hay navegador disponible
+                                    }
+                                }
                             )
                         }
                     }
