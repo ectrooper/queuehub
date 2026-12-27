@@ -42,7 +42,7 @@ if (!GOOGLE_MAPS_API_KEY) {
 }
 
 const PLACES_NEARBY_URL = 'https://places.googleapis.com/v1/places:searchNearby';
-// FieldMask estrictamente Enterprise (rating + userRatingCount) + Essentials/Pro básicos.
+// FieldMask estrictamente Enterprise (rating + userRatingCount) + Pro básicos.
 // NO incluir places.reviews ni "*" para evitar saltar al tier Enterprise + Atmosphere.
 const PLACES_FIELD_MASK = [
     'places.id',
@@ -51,22 +51,56 @@ const PLACES_FIELD_MASK = [
     'places.userRatingCount',
     'places.location',
     'places.primaryType',
+    'places.primaryTypeDisplayName',
     'places.types',
     'places.googleMapsUri'
 ].join(',');
 
-const PRIMARY_INCLUDED_TYPES = [
-    'roller_coaster',
-    'ferris_wheel',
-    'tourist_attraction',
-    'amusement_center',
-    'amusement_park',
-    'water_park'
+// En Places API (New), muchas atracciones que NO son montañas rusas (torres de caída, rápidos,
+// dark rides, etc.) están categorizadas en Maps como "Amusement park ride", que NO existe en
+// la Tabla A de includedTypes. Por eso NO usamos includedTypes (que las descartaría antes de
+// llegar al script) y en su lugar excluimos restaurantes, tiendas, hoteles y parkings.
+const API_EXCLUDED_PRIMARY_TYPES = [
+    'restaurant',
+    'fast_food_restaurant',
+    'cafe',
+    'coffee_shop',
+    'bar',
+    'bakery',
+    'ice_cream_shop',
+    'pizza_restaurant',
+    'hamburger_restaurant',
+    'sandwich_shop',
+    'store',
+    'gift_shop',
+    'clothing_store',
+    'shopping_mall',
+    'supermarket',
+    'hotel',
+    'resort_hotel',
+    'motel',
+    'lodging',
+    'parking',
+    'gas_station',
+    'bus_station',
+    'train_station',
+    'transit_station',
+    'atm',
+    'bank',
+    'hospital',
+    'pharmacy',
+    'school',
+    'church'
 ];
-const FALLBACK_INCLUDED_TYPES = [
-    'tourist_attraction',
-    'amusement_park',
-    'water_park'
+const FALLBACK_EXCLUDED_PRIMARY_TYPES = [
+    'restaurant',
+    'fast_food_restaurant',
+    'cafe',
+    'bar',
+    'store',
+    'hotel',
+    'lodging',
+    'parking'
 ];
 
 const REQUEST_GAP_MS = 350;
@@ -100,7 +134,7 @@ if (DRY_RUN) {
 // =========================================================================
 const PARKS_CATALOG = [
     // --- Lote 1: eu_south (Día 4, 11 parques, 29 req) ---
-    { id: 'warner', name: 'Parque Warner Madrid', batch: 'eu_south', lat: 40.2312, lon: -3.5939, radiusM: 550, tier: 'M' },
+    { id: 'warner', name: 'Parque Warner Madrid', batch: 'eu_south', lat: 40.2288, lon: -3.5922, radiusM: 650, tier: 'M' },
     { id: 'portaventura', name: 'PortAventura Park', batch: 'eu_south', lat: 41.0876, lon: 1.1572, radiusM: 650, tier: 'L' },
     { id: 'pam', name: 'Parque de Atracciones de Madrid', batch: 'eu_south', lat: 40.4113, lon: -3.7518, radiusM: 450, tier: 'M' },
     { id: 'ferrariland', name: 'Ferrari Land', batch: 'eu_south', lat: 41.0842, lon: 1.1513, radiusM: 280, tier: 'S' },
@@ -229,12 +263,13 @@ function buildSearchCircles(park) {
         return [{ latitude: park.lat, longitude: park.lon, radius: r }];
     }
     if (park.tier === 'M') {
-        const subR = Math.round(r * 0.62);
-        const off = Math.round(r * 0.36);
+        // Triángulo equilátero de 3 círculos solapados para cubrir los 360° del parque sin sesgo Norte/Sur
+        const subR = Math.round(r * 0.65);
+        const off = Math.round(r * 0.34);
         return [
-            { latitude: park.lat, longitude: park.lon, radius: r },
             { ...offsetCoords(park.lat, park.lon, off, 0), radius: subR },
-            { ...offsetCoords(park.lat, park.lon, -off, 0), radius: subR }
+            { ...offsetCoords(park.lat, park.lon, -Math.round(off * 0.5), Math.round(off * 0.866)), radius: subR },
+            { ...offsetCoords(park.lat, park.lon, -Math.round(off * 0.5), -Math.round(off * 0.866)), radius: subR }
         ];
     }
     // tier 'L': 4 cuadrantes solapados para parques con >30 atracciones
@@ -316,7 +351,7 @@ async function loadKnownAttractions(parkId) {
 let totalRequestsMade = 0;
 let quotaExhaustedAbort = false;
 
-async function callSearchNearby(circle, includedTypes = PRIMARY_INCLUDED_TYPES) {
+async function callSearchNearby(circle, excludedPrimaryTypes = API_EXCLUDED_PRIMARY_TYPES) {
     if (quotaExhaustedAbort) return [];
     if (totalRequestsMade >= MAX_REQUESTS) {
         console.warn(`🛑 Tope de seguridad alcanzado (${totalRequestsMade}/${MAX_REQUESTS} peticiones). Se detienen nuevas consultas.`);
@@ -327,7 +362,7 @@ async function callSearchNearby(circle, includedTypes = PRIMARY_INCLUDED_TYPES) 
     totalRequestsMade += 1;
 
     const body = {
-        includedTypes,
+        excludedPrimaryTypes,
         maxResultCount: 20,
         rankPreference: 'POPULARITY',
         locationRestriction: {
@@ -353,11 +388,11 @@ async function callSearchNearby(circle, includedTypes = PRIMARY_INCLUDED_TYPES) 
 
     if (!res.ok) {
         const errText = await res.text().catch(() => '');
-        // Si algún tipo específico no fuese aceptado, reintentar 1 vez con el set universal básico
-        if (res.status === 400 && includedTypes === PRIMARY_INCLUDED_TYPES && errText.toLowerCase().includes('included_types')) {
-            console.warn('⚠️ Tipo rechazado en includedTypes, reintentando con tipos base...');
+        // Si algún tipo excluido no fuese aceptado, reintentar 1 vez con el set base reducido
+        if (res.status === 400 && excludedPrimaryTypes === API_EXCLUDED_PRIMARY_TYPES && errText.toLowerCase().includes('excluded')) {
+            console.warn('⚠️ Tipo rechazado en excludedPrimaryTypes, reintentando con lista base...');
             await sleep(REQUEST_GAP_MS);
-            return callSearchNearby(circle, FALLBACK_INCLUDED_TYPES);
+            return callSearchNearby(circle, FALLBACK_EXCLUDED_PRIMARY_TYPES);
         }
         if (res.status === 429 || res.status === 403) {
             console.error(`🛑 Google Places API devolvió HTTP ${res.status} (cuota/permiso). Abortando para proteger cuota.`);
@@ -382,6 +417,17 @@ const ALL_PARK_NORM_NAMES = new Set(
     }).filter(Boolean)
 );
 
+function isExplicitRideCategory(place) {
+    const primaryType = (place.primaryType || '').toLowerCase();
+    const types = Array.isArray(place.types) ? place.types.map(t => String(t).toLowerCase()) : [];
+    const displayType = (place.primaryTypeDisplayName?.text || '').toLowerCase();
+
+    if (RIDE_STRONG_TYPES.has(primaryType) || types.includes('roller_coaster') || types.includes('ferris_wheel')) {
+        return true;
+    }
+    return /\b(amusement park ride|water ride|roller coaster|ferris wheel|carousel|haunted house|dark ride|drop tower|atraccion|atracción)\b/i.test(displayType);
+}
+
 function isLikelyParkItselfOrNonRide(place, park) {
     const rawName = place?.displayName?.text || '';
     const normName = normalizeRideKey(rawName);
@@ -389,13 +435,23 @@ function isLikelyParkItselfOrNonRide(place, park) {
 
     const primaryType = (place.primaryType || '').toLowerCase();
     const types = Array.isArray(place.types) ? place.types.map(t => String(t).toLowerCase()) : [];
+    const displayType = (place.primaryTypeDisplayName?.text || '').toLowerCase();
+    const explicitRide = isExplicitRideCategory(place);
 
     if (EXCLUDED_PRIMARY_TYPES.has(primaryType)) return true;
 
+    // Descartar por categoría textual de Maps cuando no haya primaryType en Tabla A (ej. teatros, tiendas, bares, aseos)
+    if (
+        !explicitRide &&
+        /\b(restaurant|cafe|coffee|bar|pub|bakery|fast food|food court|ice cream|kiosk|shop|store|boutique|souvenir|hotel|resort|parking|restroom|toilet|bathroom|atm|first aid|ticket|guest services|information center|photo|locker)\b/i.test(displayType)
+    ) {
+        return true;
+    }
+
     // Descartar hoteles/restaurantes/tiendas aunque vengan etiquetados como tourist_attraction
     if (
-        !RIDE_STRONG_TYPES.has(primaryType) &&
-        /\b(hotel|resort|parking|aparcamiento|restaurante|restaurant|cafe|cafeteria|tienda|shop|store|boutique|taquilla|tickets?|entrance|entrada|salida|exit|aquatic park|water park|warner beach|caribe aquatic|rulantica|volcano bay|disney village|citywalk|downtown disney)\b/i.test(normName)
+        !explicitRide &&
+        /\b(hotel|resort|parking|aparcamiento|restaurante|restaurant|cafe|cafeteria|tienda|shop|store|boutique|taquilla|tickets?|entrance|entrada|salida|exit|aquatic park|water park|warner beach|caribe aquatic|rulantica|volcano bay|disney village|citywalk|downtown disney|aseos|banos|restroom)\b/i.test(normName)
     ) {
         return true;
     }
@@ -410,8 +466,8 @@ function isLikelyParkItselfOrNonRide(place, park) {
         return true;
     }
 
-    // Si es un amusement_park o water_park genérico sin ser roller_coaster, evitar confundirlo con una atracción
-    if ((primaryType === 'amusement_park' || primaryType === 'water_park') && !types.includes('roller_coaster')) {
+    // Si es un amusement_park o water_park genérico sin ser atracción concreta, evitar confundirlo con una atracción
+    if ((primaryType === 'amusement_park' || primaryType === 'water_park') && !explicitRide) {
         if (normName.includes('park') || normName.includes('parque') || normName.includes('land') || normName.includes('resort')) {
             return true;
         }
@@ -495,6 +551,8 @@ function matchPlacesToPark(places, knownAttractions, park) {
             userRatingCount: count,
             googleMapsUri: place.googleMapsUri || null,
             primaryType: (place.primaryType || '').toLowerCase(),
+            primaryTypeDisplayName: (place.primaryTypeDisplayName?.text || '').trim(),
+            isExplicitRide: isExplicitRideCategory(place),
             types: Array.isArray(place.types) ? place.types.map(t => String(t).toLowerCase()) : []
         });
     }
@@ -540,7 +598,7 @@ function matchPlacesToPark(places, knownAttractions, park) {
         };
 
         if (VERBOSE) {
-            console.log(`   ✔ [catalog ${score.toFixed(2)}] "${known.name}" <= "${place.displayName}" (${place.rating}★, ${place.userRatingCount})`);
+            console.log(`   ✔ [catalog ${score.toFixed(2)}] "${known.name}" <= "${place.displayName}" (${place.rating}★, ${place.userRatingCount}) [${place.primaryTypeDisplayName || place.primaryType || 'sin tipo'}]`);
         }
     }
 
@@ -550,8 +608,7 @@ function matchPlacesToPark(places, knownAttractions, park) {
         if (place.placeId && usedPlaceIds.has(place.placeId)) continue;
         if (matchedByKey[place.normName]) continue;
 
-        const isExplicitRide = RIDE_STRONG_TYPES.has(place.primaryType) || place.types.includes('roller_coaster');
-        if (!isExplicitRide && place.userRatingCount < MIN_FALLBACK_RATING_COUNT) continue;
+        if (!place.isExplicitRide && place.userRatingCount < MIN_FALLBACK_RATING_COUNT) continue;
         if (place.normName.length < 3) continue;
 
         matchedByKey[place.normName] = {
@@ -566,7 +623,7 @@ function matchPlacesToPark(places, knownAttractions, park) {
         fallbackCount += 1;
 
         if (VERBOSE) {
-            console.log(`   ➕ [poi_fallback] "${place.displayName}" (${place.rating}★, ${place.userRatingCount})`);
+            console.log(`   ➕ [poi_fallback] "${place.displayName}" (${place.rating}★, ${place.userRatingCount}) [${place.primaryTypeDisplayName || place.primaryType || 'sin tipo'}]`);
         }
     }
 
