@@ -19,7 +19,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -32,6 +35,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -50,6 +54,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
@@ -60,6 +65,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +84,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.roundToInt
 
 data class ParkStatisticsData(
     val park: ThemePark,
@@ -335,6 +342,16 @@ fun ParkStatisticsBottomSheet(
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = true, shouldDismissOnClickOutside = true)
     ) {
         Box(modifier = Modifier.fillMaxWidth().padding(top = 14.dp)) {
+            val sheetScrollState = rememberScrollState()
+            val collapseState = remember(park.id) { SheetHeaderCollapseState() }
+            val headerCollapseConnection = rememberSheetHeaderCollapseConnection(
+                scrollState = sheetScrollState,
+                collapseState = collapseState
+            )
+            val headerScrollableState = rememberScrollableState { delta ->
+                if (delta == 0f) 0f else -sheetScrollState.dispatchRawDelta(-delta)
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -342,205 +359,54 @@ fun ParkStatisticsBottomSheet(
                     .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
                     .background(Color(0xFF131524))
                     .graphicsLayer { translationY = animatedOverscroll }
+                    .nestedScroll(nestedScrollConnection)
+                    .nestedScroll(headerCollapseConnection)
             ) {
-                // Drag handle
-                Box(
+                // 1. Cabecera con imagen fija hasta el borde superior y título/logo/valoración fijables al hacer scroll
+                ParkStatsStickyHeader(
+                    park = park,
+                    metadata = metadata,
+                    collapseState = collapseState,
                     modifier = Modifier
-                        .padding(top = 12.dp, bottom = 6.dp)
-                        .size(width = 32.dp, height = 4.dp)
-                        .background(Color.White.copy(alpha = 0.2f), CircleShape)
-                        .align(Alignment.CenterHorizontally)
+                        .fillMaxWidth()
+                        .scrollable(
+                            state = headerScrollableState,
+                            orientation = Orientation.Vertical
+                        )
                 )
 
-                val sheetScrollState = rememberScrollState()
-
-                // Contenedor Stack: Capa fija de imagen + Capa de contenido desplazable
+                // 2. Cuerpo del Sheet desplazable por debajo de la cabecera fija
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
                 ) {
-                    // 1. Imagen de Cabecera Fija (Permanente en la parte superior sin scroll)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp)
-                            .background(Color(0xFF131524))
-                    ) {
-                        val bannerRes = park.getStatsBannerRes()
-                        val isCustomHeroImage = bannerRes != park.logoRes
-
-                        if (isCustomHeroImage) {
-                            Image(
-                                painter = painterResource(id = bannerRes),
-                                contentDescription = null,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop
-                            )
-                        } else {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Image(
-                                    painter = painterResource(id = bannerRes),
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(32.dp),
-                                    contentScale = ContentScale.Fit
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Black.copy(alpha = 0.2f),
-                                            Color.Transparent,
-                                            Color(0xFF131524)
-                                        )
-                                    )
-                                )
-                        )
-                    }
-
-                    // 2. Cuerpo del Sheet desplazable (Scrollable Content)
                     ScrollableContentWithIndicators(
                         scrollState = sheetScrollState,
                         horizontalPadding = 0.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight()
-                            .nestedScroll(nestedScrollConnection)
+                        topIndicatorPadding = 6.dp,
+                        bottomIndicatorPadding = 10.dp,
+                        endIndicatorPadding = 4.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            // Espaciador inicial sobre la imagen
-                            Spacer(modifier = Modifier.height(88.dp))
-
-                            // Contenedor unificado de Cabecera con Degradado Continuo y Lineal
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF131524))
+                                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // Separador / Ficha Técnica
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(
-                                                Color.Transparent,
-                                                Color(0xFF131524).copy(alpha = 0.35f),
-                                                Color(0xFF131524).copy(alpha = 0.70f),
-                                                Color(0xFF131524).copy(alpha = 0.95f),
-                                                Color(0xFF131524)
-                                            )
-                                        )
-                                    )
+                                    .padding(bottom = 2.dp),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Column(modifier = Modifier.fillMaxWidth()) {
-                                    // Logo circular + Nombre del Parque + Rating
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 0.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(48.dp)
-                                                .shadow(8.dp, CircleShape)
-                                                .clip(CircleShape)
-                                                .background(Color.White)
-                                                .border(1.dp, Color(0xFFFFD54F).copy(alpha = 0.7f), CircleShape),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Image(
-                                                painter = painterResource(id = park.logoRes),
-                                                contentDescription = null,
-                                                modifier = Modifier.size(42.dp)
-                                            )
-                                        }
-
-                                        Spacer(modifier = Modifier.width(12.dp))
-
-                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(
-                                                text = park.displayName,
-                                                color = Color.White,
-                                                fontFamily = Outfit,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 20.sp
-                                            )
-
-                                            metadata.googleRating?.let { rating ->
-                                                val context = LocalContext.current
-                                                Row(
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .clickable {
-                                                            try {
-                                                                val query = Uri.encode("${park.displayName} ${metadata.city}")
-                                                                val intent = Intent(
-                                                                    Intent.ACTION_VIEW,
-                                                                    "https://www.google.com/maps/search/?api=1&query=$query".toUri()
-                                                                )
-                                                                context.startActivity(intent)
-                                                            } catch (e: Exception) {
-                                                                e.printStackTrace()
-                                                            }
-                                                        }
-                                                        .padding(vertical = 2.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Text(
-                                                        text = String.format(Locale.US, "%.1f", rating),
-                                                        color = Color.White,
-                                                        fontWeight = FontWeight.Bold,
-                                                        fontSize = 13.sp
-                                                    )
-                                                    Icon(
-                                                        painter = painterResource(id = R.drawable.iconoestrella),
-                                                        contentDescription = null,
-                                                        tint = Color.White.copy(alpha = 0.9f),
-                                                        modifier = Modifier.size(13.dp)
-                                                    )
-                                                    metadata.userRatingsTotal?.let { count ->
-                                                        val formattedCount = if (count >= 1000) "${count / 1000}k" else count.toString()
-                                                        Text(
-                                                            text = "($formattedCount)",
-                                                            color = Color.White.copy(alpha = 0.75f),
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.Medium
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    // 3. Separador / Ficha Técnica alineado dentro del degradado unificado
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 4.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        QueueHubSectionHeaderDivider(
-                                            title = TranslationProvider.translate("STATS_INFO_HEADER", currentLang).uppercase()
-                                        )
-                                    }
-                                }
+                                QueueHubSectionHeaderDivider(
+                                    title = TranslationProvider.translate("STATS_INFO_HEADER", currentLang).uppercase()
+                                )
                             }
-
-                            // 4. Contenido de Datos sobre fondo sólido oscuro
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(Color(0xFF131524))
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
 
                     // Ubicación e Inauguración
                     Column(
@@ -1540,9 +1406,22 @@ fun ParkStatisticsBottomSheet(
                     }
 
                     Spacer(modifier = Modifier.height(16.dp))
-                            }
                         }
                     }
+
+                    // Degradado sutil en el borde superior del área scrollable para suavizar el paso bajo la cabecera fija
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(10.dp)
+                            .graphicsLayer { alpha = collapseState.collapseFraction }
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color(0xFF131524), Color.Transparent)
+                                )
+                            )
+                    )
                 }
             }
 
@@ -1570,6 +1449,230 @@ fun ParkStatisticsBottomSheet(
                     modifier = Modifier.size(16.dp)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ParkStatsStickyHeader(
+    park: ThemePark,
+    metadata: ParkMetadata,
+    collapseState: SheetHeaderCollapseState,
+    modifier: Modifier = Modifier
+) {
+    val bannerRes = park.getStatsBannerRes()
+    val isCustomHeroImage = bannerRes != park.logoRes
+    val sheetBg = Color(0xFF131524)
+
+    Layout(
+        modifier = modifier
+            .fillMaxWidth()
+            .clipToBounds(),
+        content = {
+            // Slot 0: Imagen de cabecera FIJA hasta arriba del todo (no hace scroll; los elementos suben por encima)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(sheetBg)
+            ) {
+                if (isCustomHeroImage) {
+                    Image(
+                        painter = painterResource(id = bannerRes),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = painterResource(id = bannerRes),
+                            contentDescription = null,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(start = 32.dp, end = 32.dp, top = 22.dp, bottom = 58.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                }
+            }
+
+            // Slot 1: Overlays adaptados a la altura visible (scrim superior + degradado inferior + handle + divisor)
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Scrim superior fijo para garantizar contraste del borde superior y del botón cerrar (X)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Black.copy(alpha = 0.45f), Color.Transparent)
+                            )
+                        )
+                )
+                // Scrim inferior que sube con logo/nombre sobre la foto fija fundiéndose con el fondo oscuro
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.38f to sheetBg.copy(alpha = 0.30f),
+                                    0.76f to sheetBg.copy(alpha = 0.88f),
+                                    1.0f to sheetBg
+                                )
+                            )
+                        )
+                )
+                // Ligero oscurecimiento progresivo al fijarse para mantener máxima legibilidad
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = collapseState.collapseFraction * 0.22f }
+                        .background(sheetBg)
+                )
+                // Drag handle centrado sobre la imagen que se desvanece suavemente al empezar a hacer scroll
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .graphicsLayer {
+                            alpha = (1f - collapseState.collapseFraction * 1.8f).coerceIn(0f, 1f)
+                        }
+                        .size(width = 32.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = if (isCustomHeroImage) 0.55f else 0.25f))
+                )
+                // Línea divisoria muy sutil al quedar fijada la cabecera
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .graphicsLayer { alpha = collapseState.collapseFraction }
+                        .background(Color.White.copy(alpha = 0.08f))
+                )
+            }
+
+            // Slot 2: Logo circular + Nombre del Parque + Valoración Google (sube sobre la foto fija y se frena bajo la X)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .shadow(8.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(Color.White)
+                        .border(1.dp, Color(0xFFFFD54F).copy(alpha = 0.7f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = park.logoRes),
+                        contentDescription = null,
+                        modifier = Modifier.size(42.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = park.displayName,
+                        color = Color.White,
+                        fontFamily = Outfit,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 20.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    metadata.googleRating?.let { rating ->
+                        val context = LocalContext.current
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    try {
+                                        val query = Uri.encode("${park.displayName} ${metadata.city}")
+                                        val intent = Intent(
+                                            Intent.ACTION_VIEW,
+                                            "https://www.google.com/maps/search/?api=1&query=$query".toUri()
+                                        )
+                                        context.startActivity(intent)
+                                    } catch (e: Exception) {
+                                        e.printStackTrace()
+                                    }
+                                }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = String.format(Locale.US, "%.1f", rating),
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                            Icon(
+                                painter = painterResource(id = R.drawable.iconoestrella),
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.9f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            metadata.userRatingsTotal?.let { count ->
+                                val formattedCount = if (count >= 1000) "${count / 1000}k" else count.toString()
+                                Text(
+                                    text = "($formattedCount)",
+                                    color = Color.White.copy(alpha = 0.75f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val foregroundPlaceable = measurables[2].measure(
+            constraints.copy(minWidth = width, maxWidth = width, minHeight = 0)
+        )
+        val fgHeight = foregroundPlaceable.height
+
+        val topCollapsedPx = 24.dp.roundToPx()
+        val baseExpandedPx = 206.dp.roundToPx()
+
+        val collapsedHeightPx = fgHeight + topCollapsedPx
+        val expandedHeightPx = maxOf(baseExpandedPx, collapsedHeightPx)
+        val maxCollapsePx = (expandedHeightPx - collapsedHeightPx).coerceAtLeast(0)
+
+        val collapsePx = collapseState.resolvedCollapsePx(maxCollapsePx.toFloat())
+        val currentHeightPx = (expandedHeightPx - collapsePx.roundToInt())
+            .coerceIn(collapsedHeightPx, expandedHeightPx)
+
+        val backgroundPlaceable = measurables[0].measure(
+            Constraints.fixed(width, expandedHeightPx)
+        )
+        val pinnedOverlayPlaceable = measurables[1].measure(
+            Constraints.fixed(width, currentHeightPx)
+        )
+
+        layout(width, currentHeightPx) {
+            backgroundPlaceable.placeRelative(0, 0)
+            pinnedOverlayPlaceable.placeRelative(0, 0)
+            foregroundPlaceable.placeRelative(0, currentHeightPx - fgHeight)
         }
     }
 }

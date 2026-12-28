@@ -13,8 +13,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -85,6 +89,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -102,6 +107,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -119,6 +125,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -341,8 +348,12 @@ internal fun AttractionDetailSheetContent(
     onViewOnMap: () -> Unit,
     modifier: Modifier = Modifier,
     defaultSpecsExpanded: Boolean = false,
+    initialHeaderCollapseFraction: Float = 0f,
 ) {
     val scrollState = rememberScrollState()
+    val collapseState = remember(park.id, ride.name, initialHeaderCollapseFraction) {
+        SheetHeaderCollapseState(initialFraction = initialHeaderCollapseFraction)
+    }
     val isPreview = LocalInspectionMode.current
     val cleanTitle = remember(ride.name, park) { simplifyRideName(ride.name, park) }
     val categoryInfo = remember(ride.name, park, bundle.specs?.category, currentLang, isPreview) {
@@ -361,31 +372,37 @@ internal fun AttractionDetailSheetContent(
         )
     }
 
-    ScrollableContentWithIndicators(
+    val headerCollapseConnection = rememberSheetHeaderCollapseConnection(
         scrollState = scrollState,
-        horizontalPadding = 0.dp,
-        topIndicatorPadding = 24.dp,
-        bottomIndicatorPadding = 10.dp,
-        endIndicatorPadding = 4.dp,
+        collapseState = collapseState,
+    )
+
+    // Permite hacer scroll también arrastrando directamente sobre la cabecera fija/foto
+    val headerScrollableState = rememberScrollableState { delta ->
+        if (delta == 0f) 0f else -scrollState.dispatchRawDelta(-delta)
+    }
+
+    val specs = bundle.specs
+    val filterHeightSpecs = remember(park, ride.name, isPreview) {
+        if (isPreview) null else RideFilterHelper.getRideSpecs(park, ride.name)
+    }
+    val hasCoasterSpecs = specs != null && specs.hasTechnicalContent()
+    val hasFilterHeightData = filterHeightSpecs != null && (
+        filterHeightSpecs.minAcc > 0 ||
+            filterHeightSpecs.minSolo > 0 ||
+            filterHeightSpecs.max != null
+        )
+    val hasSpecsCard = hasCoasterSpecs || hasFilterHeightData
+    val resolvedArea = bundle.resolvedArea
+        ?: filterHeightSpecs?.zone?.takeIf { it.isNotBlank() }
+
+    Column(
         modifier = modifier
             .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-            .background(SheetBgColor),
+            .background(SheetBgColor)
+            .nestedScroll(headerCollapseConnection),
     ) {
-        val specs = bundle.specs
-        val filterHeightSpecs = remember(park, ride.name) {
-            RideFilterHelper.getRideSpecs(park, ride.name)
-        }
-        val hasCoasterSpecs = specs != null && specs.hasTechnicalContent()
-        val hasFilterHeightData = filterHeightSpecs != null && (
-            filterHeightSpecs.minAcc > 0 ||
-                filterHeightSpecs.minSolo > 0 ||
-                filterHeightSpecs.max != null
-            )
-        val hasSpecsCard = hasCoasterSpecs || hasFilterHeightData
-        val resolvedArea = bundle.resolvedArea
-            ?: filterHeightSpecs?.zone?.takeIf { it.isNotBlank() }
-
-        // 1. Cabecera (Hero con foto libre o compacta degradada automática)
+        // 1. Cabecera colapsable y fija al llegar arriba (nombre + espera + tendencia + valoración)
         AttractionHeaderSection(
             title = cleanTitle,
             area = resolvedArea,
@@ -395,90 +412,141 @@ internal fun AttractionDetailSheetContent(
             ride = ride,
             trend = bundle.availability.trend,
             googleRating = bundle.googleRating,
-            stopNotice = bundle.availability.currentStopNotice,
             imageUrl = if (showHeroImage) imageUrl else null,
             currentLang = currentLang,
             onImageError = { imageLoadFailed = true },
-        )
-
-        Column(
+            collapseState = collapseState,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .scrollable(
+                    state = headerScrollableState,
+                    orientation = Orientation.Vertical,
+                ),
+        )
+
+        // Cuerpo desplazable por debajo de la cabecera fija
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false),
         ) {
-            // 2. Barra rápida de acciones (Crear alerta · Ver en mapa)
-            QuickActionsRow(
-                currentLang = currentLang,
-                onCreateAlert = onCreateAlert,
-                onViewOnMap = onViewOnMap,
-            )
+            ScrollableContentWithIndicators(
+                scrollState = scrollState,
+                horizontalPadding = 0.dp,
+                topIndicatorPadding = 6.dp,
+                bottomIndicatorPadding = 10.dp,
+                endIndicatorPadding = 4.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                val stopNotice = bundle.availability.currentStopNotice
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = if (stopNotice != null) 2.dp else 6.dp,
+                            bottom = 24.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // Aviso honesto de "Parada/Cerrada desde..." cuando la atracción no opera
+                    if (stopNotice != null) {
+                        StopSinceNoticeBanner(
+                            notice = stopNotice,
+                            currentLang = currentLang,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
 
-            if (bundle.isLoading) {
-                LoadingIndicatorCard(currentLang = currentLang)
-            }
+                    // 2. Barra rápida de acciones (Crear alerta · Ver en mapa)
+                    QuickActionsRow(
+                        currentLang = currentLang,
+                        onCreateAlert = onCreateAlert,
+                        onViewOnMap = onViewOnMap,
+                    )
 
-            // 3. Ficha técnica unificada (identidad + métricas clave + expansor "Ver más datos")
-            if (hasSpecsCard) {
-                TechnicalSpecsCard(
-                    specs = specs,
-                    filterHeightSpecs = filterHeightSpecs,
-                    rideKey = ride.name,
-                    category = categoryInfo,
-                    area = resolvedArea,
-                    currentLang = currentLang,
-                    initialExpanded = defaultSpecsExpanded,
-                )
-            }
+                    if (bundle.isLoading) {
+                        LoadingIndicatorCard(currentLang = currentLang)
+                    }
 
-            // 4. Evolución de hoy y Disponibilidad
-            val isInactiveAllDay = (
-                ride.status == RideStatus.NOT_OPERATING ||
-                    ride.status == RideStatus.CLOSED_TODAY ||
-                    ride.status == RideStatus.REFURBISHMENT
-                ) && bundle.availability.operatingSamplesCount == 0
-            val visibleForecastPoints = if (isInactiveAllDay) emptyList() else localForecastPoints
-            val resolvedReliability30d = bundle.mergedReliability30d
-            val hasAvailabilityCard = bundle.availability.hasChartData() ||
-                visibleForecastPoints.isNotEmpty() ||
-                (resolvedReliability30d?.hasMeaningfulData() == true)
-            if (hasAvailabilityCard) {
-                AvailabilityAndChartCard(
-                    availability = bundle.availability,
-                    forecastPoints = visibleForecastPoints,
-                    reliability30d = resolvedReliability30d,
-                    currentLang = currentLang,
-                )
-            }
+                    // 3. Ficha técnica unificada (identidad + métricas clave + expansor "Ver más datos")
+                    if (hasSpecsCard) {
+                        TechnicalSpecsCard(
+                            specs = specs,
+                            filterHeightSpecs = filterHeightSpecs,
+                            rideKey = ride.name,
+                            category = categoryInfo,
+                            area = resolvedArea,
+                            currentLang = currentLang,
+                            initialExpanded = defaultSpecsExpanded,
+                        )
+                    }
 
-            // 5. Cuándo subir hoy (park.fan)
-            val parkFanStats = bundle.parkFanStats
-            val showWhenToRideCard = parkFanStats != null && (
-                if (isInactiveAllDay) {
-                    parkFanStats.typicalWaits?.hasAnyValue() == true
-                } else {
-                    parkFanStats.hasRecommendations()
+                    // 4. Evolución de hoy y Disponibilidad
+                    val isInactiveAllDay = (
+                        ride.status == RideStatus.NOT_OPERATING ||
+                            ride.status == RideStatus.CLOSED_TODAY ||
+                            ride.status == RideStatus.REFURBISHMENT
+                        ) && bundle.availability.operatingSamplesCount == 0
+                    val visibleForecastPoints = if (isInactiveAllDay) emptyList() else localForecastPoints
+                    val resolvedReliability30d = bundle.mergedReliability30d
+                    val hasAvailabilityCard = bundle.availability.hasChartData() ||
+                        visibleForecastPoints.isNotEmpty() ||
+                        (resolvedReliability30d?.hasMeaningfulData() == true)
+                    if (hasAvailabilityCard) {
+                        AvailabilityAndChartCard(
+                            availability = bundle.availability,
+                            forecastPoints = visibleForecastPoints,
+                            reliability30d = resolvedReliability30d,
+                            currentLang = currentLang,
+                        )
+                    }
+
+                    // 5. Cuándo subir hoy (park.fan)
+                    val parkFanStats = bundle.parkFanStats
+                    val showWhenToRideCard = parkFanStats != null && (
+                        if (isInactiveAllDay) {
+                            parkFanStats.typicalWaits?.hasAnyValue() == true
+                        } else {
+                            parkFanStats.hasRecommendations()
+                        }
+                        )
+                    if (showWhenToRideCard) {
+                        WhenToRideCard(
+                            stats = parkFanStats,
+                            parkTimeZoneId = park.timeZone,
+                            currentLang = currentLang,
+                            hideTodayTips = isInactiveAllDay,
+                        )
+                    }
+
+                    // 6. Estado vacío elegante (solo estado en vivo)
+                    if (!bundle.isLoading && !hasSpecsCard && !bundle.hasAnyExtraContent) {
+                        EmptyAttractionInfoCard(currentLang = currentLang)
+                    }
+
+                    // 7. Pie de atribución dinámico (solo fuentes efectivamente mostradas)
+                    DynamicAttributionFooter(
+                        bundle = bundle,
+                        imageShown = showHeroImage,
+                        currentLang = currentLang,
+                    )
                 }
-                )
-            if (showWhenToRideCard) {
-                WhenToRideCard(
-                    stats = parkFanStats,
-                    parkTimeZoneId = park.timeZone,
-                    currentLang = currentLang,
-                    hideTodayTips = isInactiveAllDay,
-                )
             }
 
-            // 6. Estado vacío elegante (solo estado en vivo)
-            if (!bundle.isLoading && !hasSpecsCard && !bundle.hasAnyExtraContent) {
-                EmptyAttractionInfoCard(currentLang = currentLang)
-            }
-
-            // 7. Pie de atribución dinámico (solo fuentes efectivamente mostradas)
-            DynamicAttributionFooter(
-                bundle = bundle,
-                imageShown = showHeroImage,
-                currentLang = currentLang,
+            // Degradado sutil en el borde superior del área scrollable para suavizar el paso bajo la cabecera fija
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(10.dp)
+                    .graphicsLayer { alpha = collapseState.collapseFraction }
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(SheetBgColor, Color.Transparent),
+                        )
+                    ),
             )
         }
     }
@@ -550,7 +618,61 @@ private fun resolveRideCategoryVisual(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+internal class SheetHeaderCollapseState(initialFraction: Float = 0f) {
+    var collapsePx by mutableFloatStateOf(0f)
+    var maxCollapsePx: Float = 0f
+    private val initialFraction: Float = initialFraction.coerceIn(0f, 1f)
+    private var initialApplied: Boolean = initialFraction <= 0f
+
+    fun resolvedCollapsePx(maxPx: Float): Float {
+        maxCollapsePx = maxPx.coerceAtLeast(0f)
+        if (!initialApplied && maxCollapsePx > 0f) {
+            collapsePx = maxCollapsePx * initialFraction
+            initialApplied = true
+        }
+        return collapsePx.coerceIn(0f, maxCollapsePx)
+    }
+
+    val collapseFraction: Float
+        get() = if (maxCollapsePx > 0.5f) (collapsePx / maxCollapsePx).coerceIn(0f, 1f) else 0f
+}
+
+@Composable
+internal fun rememberSheetHeaderCollapseConnection(
+    scrollState: ScrollState,
+    collapseState: SheetHeaderCollapseState,
+): NestedScrollConnection = remember(scrollState, collapseState) {
+    object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            val deltaY = available.y
+            if (deltaY >= 0f) return Offset.Zero
+            val maxPossible = collapseState.maxCollapsePx
+            if (maxPossible <= 0.5f) return Offset.Zero
+            val totalOverflow = scrollState.maxValue.toFloat() + collapseState.collapsePx
+            val effectiveMax = minOf(maxPossible, totalOverflow)
+            if (collapseState.collapsePx >= effectiveMax - 0.5f) return Offset.Zero
+            val newCollapse = (collapseState.collapsePx - deltaY).coerceIn(0f, effectiveMax)
+            val consumedY = collapseState.collapsePx - newCollapse
+            collapseState.collapsePx = newCollapse
+            return Offset(0f, consumedY)
+        }
+
+        override fun onPostScroll(
+            consumed: Offset,
+            available: Offset,
+            source: NestedScrollSource,
+        ): Offset {
+            val deltaY = available.y
+            if (deltaY <= 0f) return Offset.Zero
+            if (collapseState.collapsePx <= 0.5f) return Offset.Zero
+            val newCollapse = (collapseState.collapsePx - deltaY).coerceAtLeast(0f)
+            val consumedY = collapseState.collapsePx - newCollapse
+            collapseState.collapsePx = newCollapse
+            return Offset(0f, consumedY)
+        }
+    }
+}
+
 @Composable
 private fun AttractionHeaderSection(
     title: String,
@@ -561,116 +683,142 @@ private fun AttractionHeaderSection(
     ride: Ride,
     trend: RideWaitTrend?,
     googleRating: AttractionGoogleRating?,
-    stopNotice: CurrentStopNotice?,
     imageUrl: String?,
     currentLang: AppLanguage,
     onImageError: () -> Unit,
+    collapseState: SheetHeaderCollapseState,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val hasHero = imageUrl != null
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (hasHero) {
-                        Modifier.height(206.dp)
-                    } else {
-                        Modifier
-                            .heightIn(min = 122.dp)
-                            .background(
+    Layout(
+        modifier = modifier
+            .fillMaxWidth()
+            .clipToBounds(),
+        content = {
+            // Slot 0: Imagen / fondo FIJO en la parte superior (no hace scroll; el resto sube por encima)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (!hasHero) {
+                            Modifier.background(
                                 Brush.linearGradient(
                                     colors = listOf(category.gradientStart, category.gradientEnd, SheetBgColor),
                                 )
                             )
-                    }
-                ),
-        ) {
-            if (hasHero) {
-                // Fondo degradado visible mientras carga la foto
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(category.gradientStart, category.gradientEnd),
-                            )
-                        )
-                )
-                AsyncImage(
-                    model = remember(imageUrl) {
-                        ImageRequest.Builder(context)
-                            .data(imageUrl)
-                            .addHeader("User-Agent", WIKIMEDIA_USER_AGENT)
-                            .crossfade(true)
-                            .build()
-                    },
-                    contentDescription = title,
-                    contentScale = ContentScale.Crop,
-                    onError = { onImageError() },
-                    modifier = Modifier.fillMaxSize(),
-                )
-                // Scrim superior suave para drag handle y botón cerrar
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(64.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(Color.Black.copy(alpha = 0.52f), Color.Transparent),
-                            )
-                        )
-                )
-                // Scrim inferior suave fundido con el fondo del sheet (#131524)
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colorStops = arrayOf(
-                                    0.0f to Color.Transparent,
-                                    0.42f to SheetBgColor.copy(alpha = 0.30f),
-                                    0.78f to SheetBgColor.copy(alpha = 0.88f),
-                                    1.0f to SheetBgColor,
+                        } else {
+                            Modifier
+                        }
+                    ),
+            ) {
+                if (hasHero) {
+                    // Fondo degradado visible mientras carga la foto
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.linearGradient(
+                                    colors = listOf(category.gradientStart, category.gradientEnd),
                                 )
                             )
-                        )
-                )
-            } else {
-                // Emblema decorativo discreto en la cabecera compacta sin foto
-                Icon(
-                    imageVector = category.icon,
-                    contentDescription = null,
-                    tint = category.accentColor.copy(alpha = 0.14f),
+                    )
+                    AsyncImage(
+                        model = remember(imageUrl) {
+                            ImageRequest.Builder(context)
+                                .data(imageUrl)
+                                .addHeader("User-Agent", WIKIMEDIA_USER_AGENT)
+                                .crossfade(true)
+                                .build()
+                        },
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        onError = { onImageError() },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    // Emblema decorativo discreto en la cabecera compacta sin foto
+                    Icon(
+                        imageVector = category.icon,
+                        contentDescription = null,
+                        tint = category.accentColor.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 18.dp, top = 12.dp)
+                            .size(74.dp),
+                    )
+                }
+            }
+
+            // Slot 1: Overlays adaptados a la altura visible (scrim superior + degradado inferior + handle + divisor)
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (hasHero) {
+                    // Scrim superior fijo para garantizar contraste del borde superior y el botón cerrar (X)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Black.copy(alpha = 0.48f), Color.Transparent),
+                                )
+                            ),
+                    )
+                    // Scrim inferior que sube junto con el título sobre la foto fija fundiéndose en SheetBgColor
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colorStops = arrayOf(
+                                        0.0f to Color.Transparent,
+                                        0.38f to SheetBgColor.copy(alpha = 0.30f),
+                                        0.76f to SheetBgColor.copy(alpha = 0.88f),
+                                        1.0f to SheetBgColor,
+                                    )
+                                )
+                            ),
+                    )
+                    // Ligero oscurecimiento progresivo al fijarse para mantener nitidez del título sobre la foto fija
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = collapseState.collapseFraction * 0.22f }
+                            .background(SheetBgColor),
+                    )
+                }
+
+                // Drag handle centrado que se desvanece suavemente al empezar a hacer scroll
+                Box(
                     modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 18.dp, top = 12.dp)
-                        .size(74.dp),
+                        .align(Alignment.TopCenter)
+                        .padding(top = 12.dp)
+                        .graphicsLayer {
+                            alpha = (1f - collapseState.collapseFraction * 1.8f).coerceIn(0f, 1f)
+                        }
+                        .size(width = 32.dp, height = 4.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = if (hasHero) 0.55f else 0.2f)),
+                )
+
+                // Línea divisoria muy sutil que aparece al fijarse la cabecera
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .graphicsLayer { alpha = collapseState.collapseFraction }
+                        .background(Color.White.copy(alpha = 0.08f)),
                 )
             }
 
-            // Drag handle centrado
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 12.dp)
-                    .size(width = 32.dp, height = 4.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = if (hasHero) 0.55f else 0.2f)),
-            )
-
-            // Título + categoría + área + estado en vivo
+            // Slot 2: Título + categoría + área + estado en vivo (sube por encima de la foto fija y se frena bajo la X)
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
                     .fillMaxWidth()
-                    .padding(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = if (hasHero) 24.dp else 28.dp,
-                        bottom = 12.dp,
-                    ),
+                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 if (showCategoryAndAreaChips) {
@@ -712,19 +860,37 @@ private fun AttractionHeaderSection(
                     currentLang = currentLang,
                 )
             }
-        }
+        },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val foregroundPlaceable = measurables[2].measure(
+            constraints.copy(minWidth = width, maxWidth = width, minHeight = 0)
+        )
+        val fgHeight = foregroundPlaceable.height
 
-        // Aviso honesto de "Parada/Cerrada desde..." cuando la atracción no opera
-        if (stopNotice != null) {
-            StopSinceNoticeBanner(
-                notice = stopNotice,
-                currentLang = currentLang,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-            )
-        } else {
-            Spacer(modifier = Modifier.height(6.dp))
+        val topCollapsedPx = 24.dp.roundToPx()
+        val topExpandedMinPx = if (hasHero) 24.dp.roundToPx() else 28.dp.roundToPx()
+        val baseExpandedPx = if (hasHero) 206.dp.roundToPx() else 122.dp.roundToPx()
+
+        val collapsedHeightPx = fgHeight + topCollapsedPx
+        val expandedHeightPx = maxOf(baseExpandedPx, fgHeight + topExpandedMinPx, collapsedHeightPx)
+        val maxCollapsePx = (expandedHeightPx - collapsedHeightPx).coerceAtLeast(0)
+
+        val collapsePx = collapseState.resolvedCollapsePx(maxCollapsePx.toFloat())
+        val currentHeightPx = (expandedHeightPx - collapsePx.roundToInt())
+            .coerceIn(collapsedHeightPx, expandedHeightPx)
+
+        val backgroundPlaceable = measurables[0].measure(
+            Constraints.fixed(width, expandedHeightPx)
+        )
+        val pinnedOverlayPlaceable = measurables[1].measure(
+            Constraints.fixed(width, currentHeightPx)
+        )
+
+        layout(width, currentHeightPx) {
+            backgroundPlaceable.placeRelative(0, 0)
+            pinnedOverlayPlaceable.placeRelative(0, 0)
+            foregroundPlaceable.placeRelative(0, currentHeightPx - fgHeight)
         }
     }
 }
