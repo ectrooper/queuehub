@@ -249,9 +249,9 @@ object LocalRideObservationStore {
 
     internal fun mapRideStatusToSampleStatus(status: RideStatus): RideSampleStatus? = when (status) {
         RideStatus.OPERATING, RideStatus.FULL -> RideSampleStatus.OPERATING
-        RideStatus.DOWN, RideStatus.NOT_OPERATING -> RideSampleStatus.DOWN
+        RideStatus.DOWN -> RideSampleStatus.DOWN
         RideStatus.REFURBISHMENT -> RideSampleStatus.REFURBISHMENT
-        RideStatus.CLOSED, RideStatus.CLOSED_TODAY -> RideSampleStatus.CLOSED
+        RideStatus.CLOSED, RideStatus.CLOSED_TODAY, RideStatus.NOT_OPERATING -> RideSampleStatus.CLOSED
         RideStatus.NO_DATA -> null
     }
 

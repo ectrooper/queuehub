@@ -671,4 +671,212 @@ class AttractionDetailRepositoryTest {
         assertNotNull(resolvedPartial)
         assertEquals("ChIJ_test_123", resolvedPartial!!.placeId)
     }
+
+    @Test
+    fun parseSpecsDocument_parsesModelWorldCounts() {
+        val raw = mapOf<String, Any>(
+            "parkId" to "warner",
+            "attractions" to mapOf(
+                "stunt fall" to mapOf(
+                    "name" to "Stunt Fall",
+                    "manufacturer" to "Vekoma",
+                    "model" to "Giant Inverted Boomerang",
+                    "modelTotalCount" to 6L,
+                    "modelOperatingCount" to 3L,
+                ),
+                "invalid_zero_model" to mapOf(
+                    "name" to "Test Ride",
+                    "model" to "Generic",
+                    "modelTotalCount" to 0L,
+                    "modelOperatingCount" to -1L,
+                ),
+            ),
+        )
+
+        val doc = parseSpecsDocument("warner", raw)
+        val stuntFall = doc.attractions["stunt fall"]
+        assertNotNull(stuntFall)
+        assertEquals("Giant Inverted Boomerang", stuntFall!!.model)
+        assertEquals(6, stuntFall.modelTotalCount)
+        assertEquals(3, stuntFall.modelOperatingCount)
+
+        val invalid = doc.attractions["invalid zero model"]
+        assertNotNull(invalid)
+        assertNull(invalid!!.modelTotalCount)
+        assertNull(invalid.modelOperatingCount)
+    }
+
+    @Test
+    fun notOperatingStuntfall_cleansLegacyLocalDownSamplesAndUsesMultiDayUnobservedNotice() {
+        // Escenario real Stuntfall (Warner): Firestore todo CLOSED desde 12:01, local tenía puntos DOWN heredados,
+        // liveRide llega como NOT_OPERATING y tracker tiene status=C desde 2026-12-26 sin haber operado nunca.
+        val firestoreSamples = listOf(
+            RideDailySample("12:01", null, RideSampleStatus.CLOSED),
+            RideDailySample("17:41", null, RideSampleStatus.CLOSED),
+            RideDailySample("18:25", null, RideSampleStatus.CLOSED),
+        )
+        val staleLocalSamples = listOf(
+            RideDailySample("17:40", null, RideSampleStatus.DOWN, isLocalOrLive = true),
+            RideDailySample("18:29", null, RideSampleStatus.DOWN, isLocalOrLive = true),
+        )
+        val liveRide = Ride(
+            id = 50,
+            name = "Stunt Fall",
+            isOpen = false,
+            waitTime = 0,
+            status = RideStatus.NOT_OPERATING,
+        )
+        val tracker = RideStatusTrackerEntry(
+            canonicalKey = "stunt fall",
+            name = "Stunt Fall",
+            currentStatus = RideSampleStatus.CLOSED,
+            statusSinceDate = "2026-12-26",
+            statusSinceTime = "12:01",
+            lastOperatingDate = null,
+            observedTransition = false,
+        )
+
+        val merged = mergeDailySamples(
+            firestoreSamples = firestoreSamples,
+            localSamples = staleLocalSamples,
+            liveRide = liveRide,
+            todayDate = "2026-12-28",
+            parkTimeZoneId = "Europe/Madrid",
+            nowLocalTime = "18:29",
+        )
+        val summary = computeAvailabilitySummary(
+            samples = merged,
+            intervalMinutes = 15,
+            liveRide = liveRide,
+            trackerEntry = tracker,
+            todayDate = "2026-12-28",
+            parkTimeZoneId = "Europe/Madrid",
+            nowLocalTime = "18:29",
+            isParkOpen = true,
+            parkClosingTimeHHmm = "21:00",
+        )
+
+        assertTrue(summary.intervals.isEmpty())
+        assertFalse(summary.hasChartData())
+        assertNull(summary.availabilityPercentage)
+        assertEquals(0, summary.interruptionCount)
+
+        val notice = summary.currentStopNotice
+        assertNotNull(notice)
+        assertEquals(RideSampleStatus.CLOSED, notice!!.status)
+        assertEquals("2026-12-26", notice.sinceDate)
+        assertTrue(notice.isMultiDay)
+        assertTrue(notice.isUnobservedOrigin)
+    }
+
+    @Test
+    fun notOperatingWinterWaterRides_suppressesRedBlockAndBogus30dStops() {
+        // Escenario real Cataratas Salvajes / Rápidos ACME (Warner) y Aserradero / Los Fiordos (PAM):
+        // ThemeParks.wiki reporta DOWN todo el día sin abrir nunca, liveRide es NOT_OPERATING,
+        // tracker tiene currentStatus=D con observedTransition=true (por C->D) pero lastOperatingDate=null
+        // y h30 contiene 3 días con om=0, s=1.
+        val firestoreAllDown = listOf(
+            RideDailySample("12:01", null, RideSampleStatus.DOWN),
+            RideDailySample("15:01", null, RideSampleStatus.DOWN),
+            RideDailySample("18:25", null, RideSampleStatus.DOWN),
+        )
+        val liveRide = Ride(
+            id = 51,
+            name = "Cataratas Salvajes",
+            isOpen = false,
+            waitTime = 0,
+            status = RideStatus.NOT_OPERATING,
+        )
+        val tracker = RideStatusTrackerEntry(
+            canonicalKey = "cataratas salvajes",
+            name = "Cataratas Salvajes",
+            currentStatus = RideSampleStatus.DOWN,
+            statusSinceDate = "2026-12-26",
+            statusSinceTime = "13:31",
+            lastOperatingDate = null,
+            observedTransition = true, // falsa transición C -> D sin haber operado nunca
+            recent30d = mapOf(
+                "2026-12-26" to DailyReliabilityEntry(stops = 1, operatingMinutes = 0, downMinutes = 472),
+                "2026-12-27" to DailyReliabilityEntry(stops = 1, operatingMinutes = 0, downMinutes = 524),
+                "2026-12-28" to DailyReliabilityEntry(stops = 1, operatingMinutes = 0, downMinutes = 389),
+            ),
+        )
+
+        val merged = mergeDailySamples(
+            firestoreSamples = firestoreAllDown,
+            localSamples = emptyList(),
+            liveRide = liveRide,
+            todayDate = "2026-12-28",
+            parkTimeZoneId = "Europe/Madrid",
+            nowLocalTime = "18:30",
+        )
+        val summary = computeAvailabilitySummary(
+            samples = merged,
+            intervalMinutes = 15,
+            liveRide = liveRide,
+            trackerEntry = tracker,
+            todayDate = "2026-12-28",
+            parkTimeZoneId = "Europe/Madrid",
+            nowLocalTime = "18:30",
+            isParkOpen = true,
+            parkClosingTimeHHmm = "21:00",
+        )
+
+        assertTrue(summary.intervals.isEmpty())
+        assertFalse(summary.hasChartData())
+        assertNull(summary.availabilityPercentage)
+        assertEquals(0, summary.confirmedDownMinutes)
+
+        // El aviso superior debe indicar "Sin operar al menos desde el 26 dic" en estilo neutro (CLOSED + unobserved)
+        val notice = summary.currentStopNotice
+        assertNotNull(notice)
+        assertEquals(RideSampleStatus.CLOSED, notice!!.status)
+        assertEquals("2026-12-26", notice.sinceDate)
+        assertTrue(notice.isMultiDay)
+        assertTrue(notice.isUnobservedOrigin)
+
+        // Fiabilidad 30d debe ser null tanto en Warner (parkReportsDownInParkFan=false) como en PAM (true sin datos park.fan)
+        val relWarner = computeMergedReliability30d(
+            parkFanReliability = null,
+            trackerEntry = tracker,
+            todayAvailability = summary,
+            todayDate = "2026-12-28",
+            parkReportsDownInParkFan = false,
+        )
+        assertNull(relWarner)
+
+        val relPam = computeMergedReliability30d(
+            parkFanReliability = null,
+            trackerEntry = tracker,
+            todayAvailability = summary,
+            todayDate = "2026-12-28",
+            parkReportsDownInParkFan = true,
+        )
+        assertNull(relPam)
+    }
+
+    @Test
+    fun computeMergedReliability30d_withoutParkFanDataForRide_usesRealWindowDaysInsteadOf30() {
+        val tracker = RideStatusTrackerEntry(
+            canonicalKey = "abismo",
+            recent30d = mapOf(
+                "2026-12-26" to DailyReliabilityEntry(stops = 1, operatingMinutes = 400, downMinutes = 20),
+                "2026-12-27" to DailyReliabilityEntry(stops = 0, operatingMinutes = 420, downMinutes = 0),
+                "2026-12-28" to DailyReliabilityEntry(stops = 0, operatingMinutes = 300, downMinutes = 0),
+            ),
+        )
+        val today = RideAvailabilitySummary(operatingMinutesToday = 300, unavailableMinutesToday = 0, interruptionCount = 0)
+
+        // Aunque el parque tenga parkReportsDownInParkFan=true, esta atracción no tiene datos de park.fan -> windowDays=3
+        val merged = computeMergedReliability30d(
+            parkFanReliability = null,
+            trackerEntry = tracker,
+            todayAvailability = today,
+            todayDate = "2026-12-28",
+            parkReportsDownInParkFan = true,
+        )
+        assertNotNull(merged)
+        assertEquals(3, merged!!.windowDays)
+        assertEquals(1, merged.totalDownCount)
+    }
 }

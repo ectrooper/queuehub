@@ -108,6 +108,7 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -116,6 +117,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -430,14 +432,20 @@ internal fun AttractionDetailSheetContent(
             }
 
             // 4. Evolución de hoy y Disponibilidad
+            val isInactiveAllDay = (
+                ride.status == RideStatus.NOT_OPERATING ||
+                    ride.status == RideStatus.CLOSED_TODAY ||
+                    ride.status == RideStatus.REFURBISHMENT
+                ) && bundle.availability.operatingSamplesCount == 0
+            val visibleForecastPoints = if (isInactiveAllDay) emptyList() else localForecastPoints
             val resolvedReliability30d = bundle.mergedReliability30d
             val hasAvailabilityCard = bundle.availability.hasChartData() ||
-                localForecastPoints.isNotEmpty() ||
+                visibleForecastPoints.isNotEmpty() ||
                 (resolvedReliability30d?.hasMeaningfulData() == true)
             if (hasAvailabilityCard) {
                 AvailabilityAndChartCard(
                     availability = bundle.availability,
-                    forecastPoints = localForecastPoints,
+                    forecastPoints = visibleForecastPoints,
                     reliability30d = resolvedReliability30d,
                     currentLang = currentLang,
                 )
@@ -445,11 +453,19 @@ internal fun AttractionDetailSheetContent(
 
             // 5. Cuándo subir hoy (park.fan)
             val parkFanStats = bundle.parkFanStats
-            if (parkFanStats != null && parkFanStats.hasRecommendations()) {
+            val showWhenToRideCard = parkFanStats != null && (
+                if (isInactiveAllDay) {
+                    parkFanStats.typicalWaits?.hasAnyValue() == true
+                } else {
+                    parkFanStats.hasRecommendations()
+                }
+                )
+            if (showWhenToRideCard) {
                 WhenToRideCard(
                     stats = parkFanStats,
                     parkTimeZoneId = park.timeZone,
                     currentLang = currentLang,
+                    hideTodayTips = isInactiveAllDay,
                 )
             }
 
@@ -928,14 +944,16 @@ private fun StopSinceNoticeBanner(
     currentLang: AppLanguage,
     modifier: Modifier = Modifier,
 ) {
-    val accent = when (notice.status) {
-        RideSampleStatus.DOWN -> RedDown
-        RideSampleStatus.REFURBISHMENT -> AmberWarn
+    val accent = when {
+        notice.isUnobservedOrigin && notice.status != RideSampleStatus.REFURBISHMENT -> SlateClosed
+        notice.status == RideSampleStatus.DOWN -> RedDown
+        notice.status == RideSampleStatus.REFURBISHMENT -> AmberWarn
         else -> SlateClosed
     }
-    val icon = when (notice.status) {
-        RideSampleStatus.DOWN -> Icons.Rounded.WarningAmber
-        RideSampleStatus.REFURBISHMENT -> Icons.Rounded.Build
+    val icon = when {
+        notice.isUnobservedOrigin && notice.status != RideSampleStatus.REFURBISHMENT -> Icons.Rounded.Schedule
+        notice.status == RideSampleStatus.DOWN -> Icons.Rounded.WarningAmber
+        notice.status == RideSampleStatus.REFURBISHMENT -> Icons.Rounded.Build
         else -> Icons.Rounded.Schedule
     }
     val text = formatStopNoticeText(notice, currentLang)
@@ -1115,6 +1133,7 @@ private data class SpecMetricCell(
     val iconTint: Color = TextMuted,
     val valueColor: Color = TextPrimary,
     val borderColor: Color = CardBorderColor,
+    val trailingHeader: AnnotatedString? = null,
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1165,13 +1184,38 @@ private fun TechnicalSpecsCard(
         }
     }
 
-    val fullWidthSpecs = remember(model, area, currentLang) {
+    val modelTotalCount = specs?.modelTotalCount?.takeIf { it > 0 }
+    val modelOperatingCount = specs?.modelOperatingCount?.takeIf { it >= 0 }
+
+    val fullWidthSpecs = remember(model, modelTotalCount, modelOperatingCount, area, currentLang) {
         buildList {
             model?.let {
+                val countsHeader = modelTotalCount?.let { total ->
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = TextMuted, fontWeight = FontWeight.Normal)) {
+                            append("${tr("SPEC_MODEL_TOTAL", currentLang)}: ")
+                        }
+                        withStyle(SpanStyle(color = TextSecondary, fontWeight = FontWeight.SemiBold)) {
+                            append(total.toString())
+                        }
+                        if (modelOperatingCount != null) {
+                            withStyle(SpanStyle(color = TextMuted.copy(alpha = 0.45f), fontWeight = FontWeight.Normal)) {
+                                append("  |  ")
+                            }
+                            withStyle(SpanStyle(color = TextMuted, fontWeight = FontWeight.Normal)) {
+                                append("${tr("SPEC_MODEL_OPERATING", currentLang)}: ")
+                            }
+                            withStyle(SpanStyle(color = GreenOk, fontWeight = FontWeight.SemiBold)) {
+                                append(modelOperatingCount.toString())
+                            }
+                        }
+                    }
+                }
                 add(
                     SpecMetricCell(
                         label = tr("SPEC_MODEL", currentLang),
                         value = it,
+                        trailingHeader = countsHeader,
                     )
                 )
             }
@@ -1189,12 +1233,18 @@ private fun TechnicalSpecsCard(
     }
 
     val heightMetrics = remember(filterHeightSpecs, specs?.minHeightCm, specs?.maxHeightCm, currentLang) {
+        val noMinAccompaniedOnlySolo = filterHeightSpecs != null &&
+            filterHeightSpecs.minAcc == 0 &&
+            filterHeightSpecs.minSolo > 0
         val resolvedMinAcc = filterHeightSpecs?.minAcc?.takeIf { it > 0 } ?: specs?.minHeightCm
         val resolvedMinSolo = filterHeightSpecs?.minSolo?.takeIf { it > 0 }
         val resolvedMaxHeight = filterHeightSpecs?.max ?: specs?.maxHeightCm
 
         buildList {
-            if (resolvedMinAcc != null && resolvedMinSolo != null && resolvedMinSolo > resolvedMinAcc) {
+            if (noMinAccompaniedOnlySolo) {
+                add(SpecMetricCell(tr("SPEC_MIN_HEIGHT_ACCOMPANIED", currentLang), tr("SPEC_NO_MIN_HEIGHT", currentLang)))
+                add(SpecMetricCell(tr("SPEC_MIN_HEIGHT_SOLO", currentLang), "${filterHeightSpecs.minSolo} cm"))
+            } else if (resolvedMinAcc != null && resolvedMinSolo != null && resolvedMinSolo > resolvedMinAcc) {
                 add(SpecMetricCell(tr("SPEC_MIN_HEIGHT_ACCOMPANIED", currentLang), "$resolvedMinAcc cm"))
                 add(SpecMetricCell(tr("SPEC_MIN_HEIGHT_SOLO", currentLang), "$resolvedMinSolo cm"))
             } else {
@@ -1409,16 +1459,45 @@ private fun SpecMetricBox(
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {
-        Text(
-            text = item.label,
-            fontFamily = Outfit,
-            fontWeight = FontWeight.Normal,
-            fontSize = 10.sp,
-            lineHeight = 13.sp,
-            color = TextMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        if (item.trailingHeader != null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = item.label,
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.Normal,
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    color = TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = item.trailingHeader,
+                    fontFamily = Outfit,
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            Text(
+                text = item.label,
+                fontFamily = Outfit,
+                fontWeight = FontWeight.Normal,
+                fontSize = 10.sp,
+                lineHeight = 13.sp,
+                color = TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         if (item.icon != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -2156,6 +2235,7 @@ private fun WhenToRideCard(
     stats: ParkFanAttractionStats,
     parkTimeZoneId: String,
     currentLang: AppLanguage,
+    hideTodayTips: Boolean = false,
 ) {
     val minSuffix = tr("NOTIF_MINUTES", currentLang).ifBlank { "min" }
     val uriHandler = LocalUriHandler.current
@@ -2215,8 +2295,8 @@ private fun WhenToRideCard(
 
         DetailSectionCard {
 
-        // Mejores horas hoy
-        if (stats.bestVisitTimes.isNotEmpty()) {
+        // Mejores horas hoy (oculto si la atracción está no operativa / cerrada todo el día)
+        if (!hideTodayTips && stats.bestVisitTimes.isNotEmpty()) {
             Text(
                 text = tr("RIDE_DETAIL_BEST_TIMES", currentLang),
                 fontFamily = Outfit,
@@ -2265,8 +2345,8 @@ private fun WhenToRideCard(
             }
         }
 
-        // Consejos Rope Drop y Cierre
-        val ropeDrop = stats.ropeDrop
+        // Consejos Rope Drop y Cierre (ocultos si la atracción no opera hoy)
+        val ropeDrop = if (hideTodayTips) null else stats.ropeDrop
         if (ropeDrop != null) {
             if (ropeDrop.worth && (ropeDrop.savings ?: 0) > 0) {
                 AdviceBannerRow(

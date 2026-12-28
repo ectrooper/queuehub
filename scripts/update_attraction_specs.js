@@ -559,6 +559,82 @@ function formatCoasterpediaModel(cp) {
     return formatted.length > 0 ? formatted.join(' / ') : null;
 }
 
+const COASTERPEDIA_UNBUILT_STATUSES = new Set(['cancelled', 'planned']);
+const coasterpediaProductStatsCache = new Map(); // "productId|variantLower" -> { total, operating } | null
+
+function extractPrimaryCoasterpediaProduct(cp) {
+    if (!cp || !Array.isArray(cp.products) || cp.products.length === 0) return null;
+    for (const entry of cp.products) {
+        const productId = entry && entry.product && Number.isInteger(entry.product.id)
+            ? entry.product.id
+            : null;
+        if (!productId) continue;
+        const rawVariant = entry && entry.variant ? String(entry.variant).trim() : '';
+        const variant = rawVariant && rawVariant.toLowerCase() !== 'custom' ? rawVariant : null;
+        return { productId, variant };
+    }
+    return null;
+}
+
+function parseCoasterpediaModelFacets(resp) {
+    const data = resp && resp.data;
+    if (!data || typeof data.total !== 'number' || data.total <= 0) return null;
+    const statusList = data.dimensions && Array.isArray(data.dimensions.status)
+        ? data.dimensions.status
+        : null;
+    if (!statusList || statusList.length === 0) {
+        return { total: data.total, operating: null };
+    }
+    let total = 0;
+    let operating = 0;
+    for (const item of statusList) {
+        if (!item || typeof item.count !== 'number') continue;
+        const statusVal = String(item.value || '').toLowerCase();
+        if (COASTERPEDIA_UNBUILT_STATUSES.has(statusVal)) continue;
+        total += item.count;
+        if (statusVal === 'operating') {
+            operating += item.count;
+        }
+    }
+    if (total <= 0) return null;
+    return {
+        total: Math.max(total, operating),
+        operating
+    };
+}
+
+async function fetchCoasterpediaModelCounts(cp) {
+    if (!COASTERPEDIA_API_KEY || coasterpediaAuthFailed) return null;
+    const primary = extractPrimaryCoasterpediaProduct(cp);
+    if (!primary) return null;
+
+    const cacheKey = `${primary.productId}|${primary.variant ? primary.variant.toLowerCase() : ''}`;
+    if (coasterpediaProductStatsCache.has(cacheKey)) {
+        return coasterpediaProductStatsCache.get(cacheKey);
+    }
+
+    const params = { product: primary.productId };
+    if (primary.variant) params.variant = primary.variant;
+
+    let parsed = parseCoasterpediaModelFacets(await coasterpediaGet('/attractions/facets', params));
+
+    // Si la variante específica no devolvió resultados en facets, reintentar a nivel de producto base
+    if (!parsed && primary.variant) {
+        const baseKey = `${primary.productId}|`;
+        if (coasterpediaProductStatsCache.has(baseKey)) {
+            parsed = coasterpediaProductStatsCache.get(baseKey);
+        } else {
+            parsed = parseCoasterpediaModelFacets(
+                await coasterpediaGet('/attractions/facets', { product: primary.productId })
+            );
+            coasterpediaProductStatsCache.set(baseKey, parsed);
+        }
+    }
+
+    coasterpediaProductStatsCache.set(cacheKey, parsed);
+    return parsed;
+}
+
 function formatCoasterpediaRestraints(cp) {
     if (!Array.isArray(cp.restraints) || cp.restraints.length === 0) return null;
     const list = cp.restraints.map(humanizeToken).filter(Boolean);
@@ -1385,7 +1461,7 @@ function assignBestMatches(anchors, candidates, getAnchorNames, getCandidateName
 // =========================================================================
 // Consolidación de ficha técnica por atracción (esquema exacto Android)
 // =========================================================================
-function buildAttractionRecord({ tpRide, cp, wd, pf, override, resolvedImageFilename, commonsMeta }) {
+function buildAttractionRecord({ tpRide, cp, wd, pf, override, resolvedImageFilename, commonsMeta, modelCounts }) {
     const name = (tpRide && tpRide.name) || (cp && cp.name) || (wd && wd.primaryName) || (pf && pf.name) || '';
     const canonicalKey = normalizeRideKey(name);
     if (!canonicalKey) return null;
@@ -1514,6 +1590,8 @@ function buildAttractionRecord({ tpRide, cp, wd, pf, override, resolvedImageFile
         opened,
         manufacturer,
         model,
+        modelTotalCount: modelCounts && Number.isInteger(modelCounts.total) && modelCounts.total > 0 ? modelCounts.total : null,
+        modelOperatingCount: modelCounts && Number.isInteger(modelCounts.operating) && modelCounts.operating >= 0 ? modelCounts.operating : null,
         restraints,
         propulsion,
         trackMaterial,
@@ -1845,6 +1923,24 @@ async function processPark(park) {
         return { filename: null, fromFallback: false };
     };
 
+    // 6b. Resolver conteo mundial por modelo (Totales / Operativas en Coasterpedia, cacheado entre parques)
+    const modelCountsByCpId = new Map();
+    if (COASTERPEDIA_API_KEY && !coasterpediaAuthFailed) {
+        const cpRecordsToCount = [];
+        tpAttractions.forEach((_, idx) => {
+            const cp = cpMatch.matchedByAnchorIdx.get(idx);
+            if (cp) cpRecordsToCount.push(cp);
+        });
+        unmatchedCp.forEach(cp => {
+            if (cp) cpRecordsToCount.push(cp);
+        });
+        for (const cp of cpRecordsToCount) {
+            if (modelCountsByCpId.has(cp.id)) continue;
+            const counts = await fetchCoasterpediaModelCounts(cp);
+            if (counts) modelCountsByCpId.set(cp.id, counts);
+        }
+    }
+
     // 7. Construir el mapa final de atracciones
     const attractionsMap = {};
     let matchedCoasterpedia = 0;
@@ -1863,6 +1959,7 @@ async function processPark(park) {
         const pf = pfMatch.matchedByAnchorIdx.get(idx) || null;
         const override = parkRideOverrides[tpRide.key] || null;
         const picked = pickFinalImageForSlot(`tp:${idx}`);
+        const modelCounts = cp ? (modelCountsByCpId.get(cp.id) || null) : null;
 
         if (cp) { matchedCoasterpedia++; hasAnyCoasterpedia = true; }
         else unmatchedTpNames.push(tpRide.name);
@@ -1876,7 +1973,8 @@ async function processPark(park) {
             pf,
             override,
             resolvedImageFilename: picked.filename,
-            commonsMeta
+            commonsMeta,
+            modelCounts
         });
         if (built) {
             if (built.record.imageUrl) {
@@ -1894,6 +1992,7 @@ async function processPark(park) {
     unmatchedCp.forEach((cp, idx) => {
         const wd = extraWdMatch.matchedByAnchorIdx.get(idx) || null;
         const picked = pickFinalImageForSlot(`extra:${idx}`);
+        const modelCounts = modelCountsByCpId.get(cp.id) || null;
         const built = buildAttractionRecord({
             tpRide: null,
             cp,
@@ -1901,7 +2000,8 @@ async function processPark(park) {
             pf: null,
             override: null,
             resolvedImageFilename: picked.filename,
-            commonsMeta
+            commonsMeta,
+            modelCounts
         });
         if (built && !attractionsMap[built.canonicalKey]) {
             hasAnyCoasterpedia = true;

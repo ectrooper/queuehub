@@ -20,6 +20,8 @@ data class AttractionSpecs(
     val opened: String? = null,
     val manufacturer: String? = null,
     val model: String? = null,
+    val modelTotalCount: Int? = null,
+    val modelOperatingCount: Int? = null,
     val restraints: String? = null,
     val propulsion: String? = null,
     val trackMaterial: String? = null,

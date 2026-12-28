@@ -612,6 +612,10 @@ function summarizeRideDayFor30d(samples, intervalMinutes) {
     if (parsed.length === 0) return null;
 
     const firstOpIdx = parsed.findIndex(p => p.s === 'O');
+    // Si la atracción no operó en ningún momento del día (p. ej. cierre invernal o no operativa todo el día),
+    // no computar esta jornada como avería/parada en servicio en el acumulado móvil de 30 días.
+    if (firstOpIdx < 0) return null;
+
     let lastOpIdx = -1;
     for (let i = parsed.length - 1; i >= 0; i--) {
         if (parsed[i].s === 'O') {
@@ -704,9 +708,12 @@ function pruneH30Map(rawH30, refDateStr) {
         if (Number.isNaN(dMs) || Number.isNaN(refMs)) continue;
         const diffMs = refMs - dMs;
         if (diffMs >= 0 && diffMs <= maxAgeMs) {
+            const om = Math.max(0, Math.round(Number(val.om) || 0));
+            // Purgar jornadas sin minutos operativos reales (falsas paradas por cierre invernal/no operativa todo el día)
+            if (om <= 0) continue;
             out[dKey] = {
                 s: Math.max(0, Math.round(Number(val.s) || 0)),
-                om: Math.max(0, Math.round(Number(val.om) || 0)),
+                om,
                 dm: Math.max(0, Math.round(Number(val.dm) || 0))
             };
         }
@@ -803,15 +810,23 @@ async function flushPerRideBatch(park, dateStr, ticks) {
                     observedTransition: false
                 };
             } else if (prevTracker.currentStatus !== currStatus) {
+                const transitionedFromOperating = prevTracker.currentStatus === 'O';
+                const bothNonOperating = prevTracker.currentStatus !== 'O' && currStatus !== 'O';
                 trackerEntry = {
                     name: ride.name,
                     currentStatus: currStatus,
-                    statusSinceDate: dateStr,
-                    statusSinceTime: tick.timeStr,
-                    statusSinceIso: ride.lastUpdated || tick.nowIso,
+                    // Si pasó entre dos estados no operativos (ej. C -> D en cierre invernal) sin haber abierto,
+                    // conservar la fecha original de inactividad y NO marcar observedTransition como avería real.
+                    statusSinceDate: bothNonOperating ? (prevTracker.statusSinceDate || dateStr) : dateStr,
+                    statusSinceTime: bothNonOperating ? (prevTracker.statusSinceTime || tick.timeStr) : tick.timeStr,
+                    statusSinceIso: bothNonOperating
+                        ? (prevTracker.statusSinceIso || ride.lastUpdated || tick.nowIso)
+                        : (ride.lastUpdated || tick.nowIso),
                     lastOperatingDate: currStatus === 'O' ? dateStr : (prevTracker.lastOperatingDate || null),
                     lastOperatingTime: currStatus === 'O' ? tick.timeStr : (prevTracker.lastOperatingTime || null),
-                    observedTransition: true
+                    observedTransition: currStatus === 'O'
+                        ? true
+                        : (transitionedFromOperating ? true : Boolean(prevTracker.observedTransition))
                 };
             } else {
                 trackerEntry = {

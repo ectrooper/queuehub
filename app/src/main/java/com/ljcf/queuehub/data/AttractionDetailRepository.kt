@@ -437,9 +437,20 @@ fun mergeDailySamples(
     parkTimeZoneId: String = "Europe/Madrid",
     nowLocalTime: String? = null,
 ): List<RideDailySample> {
+    val liveIsExplicitlyInactive = liveRide?.status == RideStatus.NOT_OPERATING ||
+        liveRide?.status == RideStatus.CLOSED_TODAY ||
+        liveRide?.status == RideStatus.REFURBISHMENT
+    val hasAnyOperatingSample = firestoreSamples.any { it.status == RideSampleStatus.OPERATING } ||
+        localSamples.any { it.status == RideSampleStatus.OPERATING }
+    val sanitizedLocalSamples = if (liveIsExplicitlyInactive && !hasAnyOperatingSample) {
+        localSamples.filterNot { it.status == RideSampleStatus.DOWN }
+    } else {
+        localSamples
+    }
+
     val combined = buildList {
         firestoreSamples.forEach { add(it.copy(isLocalOrLive = false)) }
-        localSamples.forEach { add(it.copy(isLocalOrLive = true)) }
+        sanitizedLocalSamples.forEach { add(it.copy(isLocalOrLive = true)) }
     }.mapNotNull { s ->
         val m = parseHHmmToMinutes(s.time) ?: return@mapNotNull null
         m to s
@@ -546,6 +557,24 @@ fun computeAvailabilitySummary(
     val lastOperatingIdx = sorted.indexOfLast { it.status == RideSampleStatus.OPERATING }
     val lastDownIdx = sorted.indexOfLast { it.status == RideSampleStatus.DOWN }
 
+    // Si la atracción no ha operado en todo el día y su estado es inactivo (NOT_OPERATING / CLOSED_TODAY /
+    // REFURBISHMENT) o lleva varios días en D sin haber operado nunca (p. ej. acuáticas cerradas en invierno),
+    // no interpretar las muestras `D` como averías técnicas ni disponibilidad 0%.
+    val liveIsInactiveState = liveRide?.status == RideStatus.NOT_OPERATING ||
+        liveRide?.status == RideStatus.CLOSED_TODAY ||
+        liveRide?.status == RideStatus.REFURBISHMENT
+    val isMultiDayUnobservedDown = trackerEntry != null &&
+        !trackerEntry.observedTransition &&
+        trackerEntry.lastOperatingDate == null &&
+        !trackerEntry.statusSinceDate.isNullOrBlank() &&
+        todayDate.isNotBlank() &&
+        trackerEntry.statusSinceDate < todayDate
+    val suppressDownIntervals = firstOperatingIdx < 0 && (
+        liveIsInactiveState ||
+            isMultiDayUnobservedDown ||
+            (liveRide != null && liveRide.status != RideStatus.DOWN)
+        )
+
     val intervals = mutableListOf<RideAvailabilityInterval>()
     var confirmedDownMinutes = 0
     var tempClosureMinutes = 0
@@ -592,12 +621,12 @@ fun computeAvailabilitySummary(
     var idx = 0
     while (idx < sorted.size) {
         val st = sorted[idx].status
-        if (st == RideSampleStatus.DOWN) {
+        if (st == RideSampleStatus.DOWN && !suppressDownIntervals) {
             val startIdx = idx
             while (idx < sorted.size && sorted[idx].status == RideSampleStatus.DOWN) idx++
             val endIdx = idx - 1
             val isOngoing = endIdx == sorted.lastIndex &&
-                (liveRide == null || liveRide.status == RideStatus.DOWN || liveRide.status == RideStatus.NOT_OPERATING)
+                (liveRide == null || liveRide.status == RideStatus.DOWN)
             val nextIdx = if (idx < sorted.size) idx else null
             val (minutes, isApprox) = computeIntervalDuration(startIdx, endIdx, nextIdx, isOngoing)
             val endTime = when {
@@ -663,8 +692,13 @@ fun computeAvailabilitySummary(
     }
 
     val operatingCount = sorted.count { it.status == RideSampleStatus.OPERATING }
-    val windowStart = if (firstOperatingIdx >= 0) firstOperatingIdx else sorted.indexOfFirst { it.status == RideSampleStatus.DOWN }
-    val windowEnd = maxOf(lastOperatingIdx, lastDownIdx, ongoingTempClosureEndIdx)
+    val effectiveLastDownIdx = if (suppressDownIntervals) -1 else lastDownIdx
+    val windowStart = when {
+        firstOperatingIdx >= 0 -> firstOperatingIdx
+        !suppressDownIntervals -> sorted.indexOfFirst { it.status == RideSampleStatus.DOWN }
+        else -> -1
+    }
+    val windowEnd = maxOf(lastOperatingIdx, effectiveLastDownIdx, ongoingTempClosureEndIdx)
     val activeWindowCount = if (windowStart >= 0 && windowEnd >= windowStart) {
         sorted.subList(windowStart, windowEnd + 1).count { it.status != RideSampleStatus.REFURBISHMENT }
     } else {
@@ -800,16 +834,12 @@ fun computeMergedReliability30d(
         } else {
             true
         }
-        if (isWithin30d && (entry.operatingMinutes > 0 || entry.downMinutes > 0 || entry.stops > 0)) {
+        if (isWithin30d && entry.operatingMinutes > 0) {
             rolling[dKey] = entry
         }
     }
 
-    val hasLiveActivityToday = todayDate.isNotBlank() && (
-        todayAvailability.operatingMinutesToday > 0 ||
-            todayAvailability.unavailableMinutesToday > 0 ||
-            todayAvailability.interruptionCount > 0
-        )
+    val hasLiveActivityToday = todayDate.isNotBlank() && todayAvailability.operatingMinutesToday > 0
     val liveTodayStops = if (hasLiveActivityToday) todayAvailability.interruptionCount else 0
 
     if (hasLiveActivityToday) {
@@ -822,8 +852,9 @@ fun computeMergedReliability30d(
     }
 
     val ownDays = rolling.size
+    val hasParkFanDataForRide = parkReportsDownInParkFan && (parkFanReliability?.hasMeaningfulData() == true)
     if (ownDays == 0) {
-        if (!parkReportsDownInParkFan) return null
+        if (!hasParkFanDataForRide) return null
         return parkFanReliability?.takeIf { it.hasMeaningfulData() }
     }
 
@@ -836,10 +867,10 @@ fun computeMergedReliability30d(
         null
     }
 
-    // Si park.fan no reporta DOWN en este parque (ej. Parque Warner, PortAventura, Ferrari Land),
+    // Si park.fan no reporta DOWN en este parque (o no tiene historial para esta atracción),
     // usamos exclusivamente nuestra ventana propia real (ocultando en día 1 para no duplicar hoy
     // ni fingir "Últimos 30 días", y mostrando "Últimos N días" reales del día 2 al 30).
-    if (!parkReportsDownInParkFan) {
+    if (!hasParkFanDataForRide) {
         if (ownDays < 2) return null
         val availPct = when {
             rawOwnAvailPct == null -> null
@@ -947,11 +978,13 @@ private fun resolveCurrentStopNotice(
     parkTimeZoneId: String,
     nowLocalTime: String?,
 ): CurrentStopNotice? {
+    val isNonOperatingLive = liveRide?.status == RideStatus.NOT_OPERATING ||
+        liveRide?.status == RideStatus.CLOSED_TODAY
     val currentStatus = when (liveRide?.status) {
         RideStatus.OPERATING, RideStatus.FULL -> return null
-        RideStatus.DOWN, RideStatus.NOT_OPERATING -> RideSampleStatus.DOWN
+        RideStatus.DOWN -> RideSampleStatus.DOWN
         RideStatus.REFURBISHMENT -> RideSampleStatus.REFURBISHMENT
-        RideStatus.CLOSED, RideStatus.CLOSED_TODAY -> RideSampleStatus.CLOSED
+        RideStatus.CLOSED, RideStatus.CLOSED_TODAY, RideStatus.NOT_OPERATING -> RideSampleStatus.CLOSED
         RideStatus.NO_DATA, null -> {
             val fallback = sorted.lastOrNull()?.status ?: trackerEntry?.currentStatus ?: return null
             if (fallback == RideSampleStatus.OPERATING) return null
@@ -960,17 +993,34 @@ private fun resolveCurrentStopNotice(
     }
 
     // 1. Priorizar tracker persistente (cubre paradas del mismo día y multi-día sin perder el origen)
-    if (trackerEntry != null &&
-        trackerEntry.currentStatus == currentStatus &&
-        !trackerEntry.statusSinceDate.isNullOrBlank()
-    ) {
+    val trackerMatchesCurrent = trackerEntry != null && (
+        trackerEntry.currentStatus == currentStatus ||
+            (isNonOperatingLive && trackerEntry.currentStatus != RideSampleStatus.OPERATING)
+        )
+    if (trackerMatchesCurrent && !trackerEntry.statusSinceDate.isNullOrBlank()) {
         val sinceDate = trackerEntry.statusSinceDate
         var sinceTime = trackerEntry.statusSinceTime
         val isMultiDay = todayDate.isNotBlank() && sinceDate < todayDate
         var isApprox = true
 
+        // Si es "No operativa" / "Cerrada hoy" sin fecha previa a hoy y no abrió hoy,
+        // evitamos mostrar un banner redundante o una hora falsa de parada (el chip superior ya lo indica).
+        if (isNonOperatingLive && !isMultiDay && firstOperatingIdx < 0) {
+            return null
+        }
+
+        // Solo consideramos observada una transición real si es mantenimiento programado, si tenemos
+        // evidencia de que llegó a operar (hoy o en el tracker), o si es una avería nueva del mismo día.
+        // Evita decir "Parada desde ~13:31 del 26 dic" cuando solo cambió C -> D en cierre invernal.
+        val hasOperatingEvidence = firstOperatingIdx >= 0 || !trackerEntry.lastOperatingDate.isNullOrBlank()
+        val trulyObservedTransition = trackerEntry.observedTransition && (
+            currentStatus == RideSampleStatus.REFURBISHMENT ||
+                hasOperatingEvidence ||
+                (!isNonOperatingLive && !isMultiDay)
+            )
+
         // Afinar al minuto exacto si liveRide.lastUpdated ISO cae justo dentro de la ventana de muestreo de hoy
-        if (!isMultiDay && trackerEntry.observedTransition && sinceTime != null) {
+        if (!isMultiDay && trulyObservedTransition && sinceTime != null) {
             val refined = parseIsoToLocalDateTime(liveRide?.lastUpdated, parkTimeZoneId)
             if (refined != null && refined.first == todayDate) {
                 val trackerMins = parseHHmmToMinutes(sinceTime)
@@ -998,7 +1048,7 @@ private fun resolveCurrentStopNotice(
             sinceTime = sinceTime,
             isMultiDay = isMultiDay,
             isApproximate = isApprox,
-            isUnobservedOrigin = !trackerEntry.observedTransition,
+            isUnobservedOrigin = !trulyObservedTransition,
             elapsedMinutesToday = elapsed,
         )
     }
@@ -1131,6 +1181,8 @@ fun parseSpecsDocument(parkId: String, raw: Map<String, Any>): ParkAttractionSpe
             opened = m["opened"] as? String,
             manufacturer = m["manufacturer"] as? String,
             model = m["model"] as? String,
+            modelTotalCount = (m["modelTotalCount"] as? Number)?.toInt()?.takeIf { it > 0 },
+            modelOperatingCount = (m["modelOperatingCount"] as? Number)?.toInt()?.takeIf { it >= 0 },
             restraints = m["restraints"] as? String,
             propulsion = m["propulsion"] as? String,
             trackMaterial = m["trackMaterial"] as? String,
