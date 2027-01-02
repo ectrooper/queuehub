@@ -36,6 +36,8 @@ const PARK_FAN_BASE = 'https://api.park.fan';
 // Concurrencia suave + ritmo estable para respetar el límite de 500 req/h y el burst por minuto sin 429
 const ATTRACTION_CONCURRENCY = 2;
 const REQUEST_GAP_MS = 350;
+// Freno preventivo: detener antes de agotar la cuota horaria para no provocar rechazos HTTP 429
+const MIN_REMAINING_QUOTA_GUARD = 5;
 
 if (!PARK_FAN_API_KEY) {
     console.error('ERROR: No se ha encontrado la variable PARK_FAN_API_KEY');
@@ -58,10 +60,10 @@ if (!DRY_RUN) {
 }
 
 // =========================================================================
-// Los 45 parques de Queue Hub disponibles en park.fan (divididos en 6 lotes <= 425 req/lote para el tope de 500 req/h)
+// Los 45 parques de Queue Hub disponibles en park.fan (divididos en 6 lotes <= 365 req/lote para el tope de 500 req/h)
 // =========================================================================
 const PARKS_DATA = [
-    // --- Lote eu1a: España y Francia (8 parques, ~310 req) ---
+    // --- Lote eu1a: España, Francia y Walibi Belgium (9 parques, ~360 req) ---
     { id: 'warner', region: 'eu1a', parkFanPath: 'v1/parks/europe/spain/san-martin-de-la-vega/parque-warner-madrid' },
     { id: 'portaventura', region: 'eu1a', parkFanPath: 'v1/parks/europe/spain/vila-seca/portaventura-park' },
     { id: 'pam', region: 'eu1a', parkFanPath: 'v1/parks/europe/spain/madrid/parque-de-atracciones-de-madrid' },
@@ -70,8 +72,9 @@ const PARKS_DATA = [
     { id: 'daw', region: 'eu1a', parkFanPath: 'v1/parks/europe/france/paris/disney-adventure-world' },
     { id: 'parcasterix', region: 'eu1a', parkFanPath: 'v1/parks/europe/france/plailly/parc-asterix' },
     { id: 'walibi_ra', region: 'eu1a', parkFanPath: 'v1/parks/europe/france/lyon/walibi-rhone-alpes' },
+    { id: 'walibibelgium', region: 'eu1a', parkFanPath: 'v1/parks/europe/belgium/wavre/walibi-belgium' },
 
-    // --- Lote eu1b: Italia y Reino Unido (7 parques, ~305 req) ---
+    // --- Lote eu1b: Italia, Reino Unido y Bellewaerde (8 parques, ~355 req) ---
     { id: 'gardaland', region: 'eu1b', parkFanPath: 'v1/parks/europe/italy/ronchi/gardaland' },
     { id: 'mirabilandia', region: 'eu1b', parkFanPath: 'v1/parks/europe/italy/ravenna/mirabilandia' },
     { id: 'altontowers', region: 'eu1b', parkFanPath: 'v1/parks/europe/united-kingdom/farley/alton-towers' },
@@ -79,24 +82,23 @@ const PARKS_DATA = [
     { id: 'chessington', region: 'eu1b', parkFanPath: 'v1/parks/europe/united-kingdom/chessington/chessington-world-of-adventures' },
     { id: 'paultons', region: 'eu1b', parkFanPath: 'v1/parks/europe/united-kingdom/havant/paultons-park' },
     { id: 'blackpool', region: 'eu1b', parkFanPath: 'v1/parks/europe/united-kingdom/blackpool/blackpool-pleasure-beach' },
+    { id: 'bellewaerde', region: 'eu1b', parkFanPath: 'v1/parks/europe/belgium/ieper/bellewaerde' },
 
-    // --- Lote eu2a: Centroeuropa / Benelux A (8 parques, ~421 req) ---
+    // --- Lote eu2a: Centroeuropa / Benelux A (7 parques, ~365 req) ---
     { id: 'efteling', region: 'eu2a', parkFanPath: 'v1/parks/europe/netherlands/kaatsheuvel/efteling' },
     { id: 'phantasialand', region: 'eu2a', parkFanPath: 'v1/parks/europe/germany/bruehl/phantasialand' },
     { id: 'europapark', region: 'eu2a', parkFanPath: 'v1/parks/europe/germany/rust/europa-park' },
     { id: 'walibi_holland', region: 'eu2a', parkFanPath: 'v1/parks/europe/netherlands/biddinghuizen/walibi-holland' },
-    { id: 'walibibelgium', region: 'eu2a', parkFanPath: 'v1/parks/europe/belgium/wavre/walibi-belgium' },
     { id: 'movie_park_ger', region: 'eu2a', parkFanPath: 'v1/parks/europe/germany/bottrop/movie-park-germany' },
     { id: 'plopsa_de', region: 'eu2a', parkFanPath: 'v1/parks/europe/germany/hassloch/plopsaland-deutschland' },
     { id: 'plopsa_belg', region: 'eu2a', parkFanPath: 'v1/parks/europe/belgium/de-panne/plopsaland-belgium' },
 
-    // --- Lote eu2b: Centroeuropa / Polonia / Suecia B (7 parques, ~409 req) ---
+    // --- Lote eu2b: Centroeuropa / Polonia / Suecia B (6 parques, ~360 req) ---
     { id: 'bobbejaanland', region: 'eu2b', parkFanPath: 'v1/parks/europe/belgium/kasterlee/bobbejaanland' },
     { id: 'toverland', region: 'eu2b', parkFanPath: 'v1/parks/europe/netherlands/sevenum/attractiepark-toverland' },
     { id: 'energylandia', region: 'eu2b', parkFanPath: 'v1/parks/europe/poland/zator/energylandia' },
     { id: 'heide', region: 'eu2b', parkFanPath: 'v1/parks/europe/germany/soltau/heide-park' },
     { id: 'hansa', region: 'eu2b', parkFanPath: 'v1/parks/europe/germany/sierksdorf/hansa-park' },
-    { id: 'bellewaerde', region: 'eu2b', parkFanPath: 'v1/parks/europe/belgium/ieper/bellewaerde' },
     { id: 'liseberg', region: 'eu2b', parkFanPath: 'v1/parks/europe/sweden/gothenburg/liseberg' },
 
     // --- Lote us1: Estados Unidos A (9 parques, ~305 req) ---
@@ -203,6 +205,7 @@ async function parkFanGet(relativePath) {
 
     for (let attempt = 0; attempt < 3; attempt++) {
         if (REQUEST_GAP_MS > 0) await sleep(REQUEST_GAP_MS);
+        if (rateLimitExhausted || authFailed) return { ok: false, status: 0, data: null };
         totalHttpRequests++;
 
         try {
@@ -217,6 +220,7 @@ async function parkFanGet(relativePath) {
             const remaining =
                 res.headers.get('x-api-key-hourly-remaining') ??
                 res.headers.get('x-ratelimit-remaining');
+            const remainingNum = remaining !== null ? parseInt(remaining, 10) : NaN;
             if (remaining !== null) lastRemainingHeader = remaining;
 
             const expiresHeader = res.headers.get('x-api-key-expires');
@@ -243,16 +247,14 @@ async function parkFanGet(relativePath) {
 
             if (res.status === 429) {
                 const body = await res.text().catch(() => '');
-                const retryAfterSec = parseInt(res.headers.get('retry-after') || '0', 10);
-                if (retryAfterSec > 60 || attempt === 2) {
-                    console.error(`[park.fan] Cuota horaria alcanzada (HTTP 429) en ${cleanPath}: ${body.slice(0, 600)}`);
-                    rateLimitExhausted = true;
-                    return { ok: false, status: 429, data: null };
-                }
-                const waitMs = Math.max(4000, (retryAfterSec || 5) * 1000);
-                console.warn(`[park.fan] HTTP 429 en ${cleanPath}, reintentando en ${Math.round(waitMs / 1000)}s...`);
-                await sleep(waitMs);
-                continue;
+                console.error(`[park.fan] Cuota horaria alcanzada (HTTP 429) en ${cleanPath}: ${body.slice(0, 600)}`);
+                rateLimitExhausted = true;
+                return { ok: false, status: 429, data: null };
+            }
+
+            if (!Number.isNaN(remainingNum) && remainingNum <= MIN_REMAINING_QUOTA_GUARD) {
+                console.warn(`[park.fan] Freno preventivo activado (Hourly-Remaining=${remainingNum} <= ${MIN_REMAINING_QUOTA_GUARD}); deteniendo nuevas peticiones.`);
+                rateLimitExhausted = true;
             }
 
             if (res.status === 404) {

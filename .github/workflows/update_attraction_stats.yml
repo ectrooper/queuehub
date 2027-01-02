@@ -2,14 +2,15 @@ name: Update Attraction Stats (park.fan)
 
 on:
   schedule:
-    # 6 lotes diarios en horas UTC distintas (<= 425 req/lote) para respetar con holgura el límite
-    # de 500 req/h de park.fan sin coincidir con update_forecasts.yml (00, 06, 12, 18 UTC)
-    - cron: '30 2 * * *'   # eu1a: España y Francia (8 parques, ~310 req)
-    - cron: '30 3 * * *'   # eu1b: Italia y Reino Unido (7 parques, ~305 req)
-    - cron: '30 4 * * *'   # eu2a: Centroeuropa / Benelux A (8 parques, ~421 req)
-    - cron: '30 5 * * *'   # eu2b: Centroeuropa / Polonia / Suecia B (7 parques, ~409 req)
-    - cron: '30 9 * * *'   # us1:  Estados Unidos A (9 parques, ~305 req)
-    - cron: '30 10 * * *'  # us2:  Estados Unidos B y Canadá (6 parques, ~285 req)
+    # 6 lotes diarios separados >= 2 h entre sí (<= 365 req/lote) y en minuto :15 (menos retraso en Actions)
+    # para respetar con holgura el límite de 500 req/h de park.fan sin coincidir con forecasts (12:15, 18:15, 22:15 UTC)
+    # ni con specs (domingos 15:15 UTC)
+    - cron: '15 0 * * *'   # eu1a: España, Francia y Walibi Belgium (9 parques, ~360 req)
+    - cron: '15 2 * * *'   # eu1b: Italia, Reino Unido y Bellewaerde (8 parques, ~355 req)
+    - cron: '15 4 * * *'   # eu2a: Centroeuropa / Benelux A (7 parques, ~365 req)
+    - cron: '15 6 * * *'   # eu2b: Centroeuropa / Polonia / Suecia B (6 parques, ~360 req)
+    - cron: '15 8 * * *'   # us1:  Estados Unidos A (9 parques, ~305 req)
+    - cron: '15 10 * * *'  # us2:  Estados Unidos B y Canadá (6 parques, ~285 req)
   workflow_dispatch:
     inputs:
       region:
@@ -84,17 +85,17 @@ jobs:
         run: |
           ARGS=()
           if [ "$EVENT_NAME" = "schedule" ]; then
-            if [ "$EVENT_SCHEDULE" = "30 2 * * *" ]; then
+            if [ "$EVENT_SCHEDULE" = "15 0 * * *" ]; then
               ARGS+=( "--region=eu1a" )
-            elif [ "$EVENT_SCHEDULE" = "30 3 * * *" ]; then
+            elif [ "$EVENT_SCHEDULE" = "15 2 * * *" ]; then
               ARGS+=( "--region=eu1b" )
-            elif [ "$EVENT_SCHEDULE" = "30 4 * * *" ]; then
+            elif [ "$EVENT_SCHEDULE" = "15 4 * * *" ]; then
               ARGS+=( "--region=eu2a" )
-            elif [ "$EVENT_SCHEDULE" = "30 5 * * *" ]; then
+            elif [ "$EVENT_SCHEDULE" = "15 6 * * *" ]; then
               ARGS+=( "--region=eu2b" )
-            elif [ "$EVENT_SCHEDULE" = "30 9 * * *" ]; then
+            elif [ "$EVENT_SCHEDULE" = "15 8 * * *" ]; then
               ARGS+=( "--region=us1" )
-            elif [ "$EVENT_SCHEDULE" = "30 10 * * *" ]; then
+            elif [ "$EVENT_SCHEDULE" = "15 10 * * *" ]; then
               ARGS+=( "--region=us2" )
             else
               ARGS+=( "--region=eu1a" )

@@ -65,6 +65,7 @@ const PARKS_CONFIG = {
 
 const API_KEY = (process.env.PARK_FAN_API_KEY || '').trim();
 const USER_AGENT = 'QueueHub/2.2 (mailto:queuehub.inc@gmail.com)';
+const MIN_REMAINING_QUOTA_GUARD = 5;
 
 async function updateForecasts() {
     console.log('--- Iniciando actualización de previsiones puras de Park.fan ---');
@@ -78,10 +79,33 @@ async function updateForecasts() {
     let okCount = 0;
     let failCount = 0;
     let authFailed = false;
+    let rateLimitExhausted = false;
     let loggedKeyMeta = false;
+    let lastRemainingHeader = null;
+
+    function inspectQuotaHeaders(res, label) {
+        const rem = res.headers.get('x-api-key-hourly-remaining') ?? res.headers.get('x-ratelimit-remaining');
+        const exp = res.headers.get('x-api-key-expires');
+        if (rem !== null) lastRemainingHeader = rem;
+        if (!loggedKeyMeta && (rem !== null || exp !== null)) {
+            console.log(`[park.fan] Key meta -> Hourly-Remaining: ${rem ?? 'n/a'} | Expires: ${exp ?? 'n/a'}`);
+            loggedKeyMeta = true;
+        }
+        if (res.status === 429) {
+            console.error(`[park.fan] Cuota horaria alcanzada (HTTP 429) en ${label}; deteniendo ejecución.`);
+            rateLimitExhausted = true;
+            return false;
+        }
+        const remNum = rem !== null ? parseInt(rem, 10) : NaN;
+        if (!Number.isNaN(remNum) && remNum <= MIN_REMAINING_QUOTA_GUARD) {
+            console.warn(`[park.fan] Freno preventivo activado (Hourly-Remaining=${remNum} <= ${MIN_REMAINING_QUOTA_GUARD}) en ${label}.`);
+            rateLimitExhausted = true;
+        }
+        return true;
+    }
 
     for (const [parkId, path] of Object.entries(PARKS_CONFIG)) {
-        if (authFailed) break;
+        if (authFailed || rateLimitExhausted) break;
 
         try {
             console.log(`Procesando ${parkId}...`);
@@ -89,20 +113,15 @@ async function updateForecasts() {
             // 1. Ruta /predictions/yearly (251+ días de calendario anual)
             const yearlyUrl = `https://api.park.fan/${path}/predictions/yearly`;
             const yearlyRes = await fetch(yearlyUrl, { headers });
-
-            if (!loggedKeyMeta) {
-                const rem = yearlyRes.headers.get('x-api-key-hourly-remaining') ?? yearlyRes.headers.get('x-ratelimit-remaining');
-                const exp = yearlyRes.headers.get('x-api-key-expires');
-                if (rem !== null || exp !== null) {
-                    console.log(`[park.fan] Key meta -> Hourly-Remaining: ${rem ?? 'n/a'} | Expires: ${exp ?? 'n/a'}`);
-                    loggedKeyMeta = true;
-                }
-            }
+            inspectQuotaHeaders(yearlyRes, `${parkId}/yearly`);
 
             if (!yearlyRes.ok) {
                 const body = (await yearlyRes.text().catch(() => '')).slice(0, 400);
                 if (yearlyRes.status === 401) {
                     authFailed = true;
+                }
+                if (yearlyRes.status === 429) {
+                    break;
                 }
                 throw new Error(`Error en yearly HTTP: ${yearlyRes.status}${body ? ` | ${body}` : ''}`);
             }
@@ -110,30 +129,36 @@ async function updateForecasts() {
 
             // 2. Ruta /calendar (Detalle rico a 31 días con curva hourly, clima y atracciones)
             let calendarMapByDate = {};
-            try {
-                const calendarUrl = `https://api.park.fan/${path}/calendar`;
-                const calRes = await fetch(calendarUrl, { headers });
-                if (calRes.ok) {
-                    const calData = await calRes.json();
-                    (calData.days || []).forEach(d => {
-                        if (d.date) calendarMapByDate[d.date] = d;
-                    });
+            if (!rateLimitExhausted) {
+                try {
+                    const calendarUrl = `https://api.park.fan/${path}/calendar`;
+                    const calRes = await fetch(calendarUrl, { headers });
+                    inspectQuotaHeaders(calRes, `${parkId}/calendar`);
+                    if (calRes.ok) {
+                        const calData = await calRes.json();
+                        (calData.days || []).forEach(d => {
+                            if (d.date) calendarMapByDate[d.date] = d;
+                        });
+                    }
+                } catch (err) {
+                    console.log(`Info calendar ${parkId}: ${err.message}`);
                 }
-            } catch (err) {
-                console.log(`Info calendar ${parkId}: ${err.message}`);
             }
 
             // 3. Ruta /best-days (Estadística de afluencia por día de la semana)
             let byDayOfWeek = [];
-            try {
-                const bestDaysUrl = `https://api.park.fan/${path}/best-days`;
-                const bestRes = await fetch(bestDaysUrl, { headers });
-                if (bestRes.ok) {
-                    const bestData = await bestRes.json();
-                    byDayOfWeek = bestData.byDayOfWeek || [];
+            if (!rateLimitExhausted) {
+                try {
+                    const bestDaysUrl = `https://api.park.fan/${path}/best-days`;
+                    const bestRes = await fetch(bestDaysUrl, { headers });
+                    inspectQuotaHeaders(bestRes, `${parkId}/best-days`);
+                    if (bestRes.ok) {
+                        const bestData = await bestRes.json();
+                        byDayOfWeek = bestData.byDayOfWeek || [];
+                    }
+                } catch (err) {
+                    console.log(`Info best-days ${parkId}: ${err.message}`);
                 }
-            } catch (err) {
-                console.log(`Info best-days ${parkId}: ${err.message}`);
             }
 
             // 4. Mapear festivos y aplicar regla de traslado de domingo a lunes
@@ -245,8 +270,15 @@ async function updateForecasts() {
         }
     }
 
-    console.log(`--- Proceso finalizado (ok=${okCount}, errores=${failCount}) ---`);
-    if (authFailed || okCount === 0) {
+    console.log(
+        `--- Proceso finalizado (ok=${okCount}, errores=${failCount}` +
+        (lastRemainingHeader !== null ? `, rateRem=${lastRemainingHeader}` : '') +
+        ') ---'
+    );
+    if (rateLimitExhausted) {
+        console.warn('AVISO: Cuota horaria de park.fan próxima a agotarse o alcanzada; los parques ya procesados quedaron guardados.');
+    }
+    if (authFailed || (okCount === 0 && !rateLimitExhausted)) {
         console.error('ERROR: No se pudo actualizar ningún parque en park.fan. Revisa PARK_FAN_API_KEY y los permisos de la clave.');
         process.exit(1);
     }

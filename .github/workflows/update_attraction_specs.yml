@@ -2,8 +2,8 @@ name: Update Attraction Technical Specs
 
 on:
   schedule:
-    # Se ejecuta una vez por semana los domingos a las 03:30 UTC
-    - cron: '30 3 * * 0'
+    # Se ejecuta una vez por semana los domingos a las 15:15 UTC (3 h de separación respecto a forecasts y stats park.fan)
+    - cron: '15 15 * * 0'
   workflow_dispatch:
     inputs:
       park:
