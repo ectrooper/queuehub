@@ -3161,7 +3161,7 @@ private fun formatDailyDowntimeShort(minutes: Int): String {
     return if (m == 0) "${h}h" else "${h}h\u00A0${m}m"
 }
 
-private fun formatMinutesToHHmm(totalMinutes: Int): String {
+internal fun formatMinutesToHHmm(totalMinutes: Int): String {
     val clamped = totalMinutes.coerceIn(0, 23 * 60 + 59)
     val h = clamped / 60
     val m = clamped % 60
