@@ -29,14 +29,6 @@ on:
         description: 'ID de parque opcional (ej: warner,portaventura). Vacío = usa region'
         required: false
         default: ''
-      history_days:
-        description: 'Días de histórico en park.fan (30 o 365)'
-        required: false
-        type: choice
-        default: '365'
-        options:
-          - '30'
-          - '365'
       only_open:
         description: 'Procesar solo parques abiertos según park.fan'
         required: false
@@ -87,7 +79,6 @@ jobs:
           EVENT_SCHEDULE: ${{ github.event.schedule }}
           INPUT_REGION: ${{ inputs.region }}
           INPUT_PARK: ${{ inputs.park }}
-          INPUT_HISTORY_DAYS: ${{ inputs.history_days }}
           INPUT_ONLY_OPEN: ${{ inputs.only_open }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_VERBOSE: ${{ inputs.verbose }}
@@ -115,7 +106,6 @@ jobs:
             elif [ -n "$INPUT_REGION" ]; then
               ARGS+=( "--region=$INPUT_REGION" )
             fi
-            if [ -n "$INPUT_HISTORY_DAYS" ]; then ARGS+=( "--days=$INPUT_HISTORY_DAYS" ); fi
             if [ "$INPUT_ONLY_OPEN" = "true" ]; then ARGS+=( "--only-open" ); fi
             if [ "$INPUT_DRY_RUN" = "true" ]; then ARGS+=( "--dry-run" ); fi
             if [ "$INPUT_VERBOSE" = "true" ]; then ARGS+=( "--verbose" ); fi

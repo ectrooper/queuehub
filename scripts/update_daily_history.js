@@ -721,6 +721,95 @@ function pruneH30Map(rawH30, refDateStr) {
     return out;
 }
 
+function parseYearMonth(ym) {
+    if (typeof ym !== 'string' || !/^\d{4}-\d{2}$/.test(ym)) return null;
+    const y = parseInt(ym.slice(0, 4), 10);
+    const m = parseInt(ym.slice(5, 7), 10);
+    if (!Number.isFinite(y) || !Number.isFinite(m) || m < 1 || m > 12) return null;
+    return y * 12 + (m - 1);
+}
+
+/**
+ * Consolida en `hm` (resumen mensual móvil de hasta 12 meses) todas las jornadas cerradas (< dateStr)
+ * que aún no se habían volcado (> hmCut), antes de purgar `h30`.
+ * Es idempotente entre ticks del mismo día: el día en curso (`dateStr`) solo vive en `h30` hasta el día siguiente.
+ */
+function updateMonthlyHistory12m(trackerEntry, dateStr) {
+    if (!trackerEntry || typeof trackerEntry !== 'object' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
+    const refYmIdx = parseYearMonth(dateStr.slice(0, 7));
+    if (refYmIdx === null) return;
+
+    const hm = {};
+    if (trackerEntry.hm && typeof trackerEntry.hm === 'object') {
+        for (const [ym, val] of Object.entries(trackerEntry.hm)) {
+            const ymIdx = parseYearMonth(ym);
+            if (ymIdx === null || !val || typeof val !== 'object') continue;
+            const diff = refYmIdx - ymIdx;
+            if (diff < 0 || diff > 11) continue;
+            const d = Math.max(0, Math.round(Number(val.d) || 0));
+            const om = Math.max(0, Math.round(Number(val.om) || 0));
+            if (d <= 0 || om <= 0) continue;
+            hm[ym] = {
+                d,
+                s: Math.max(0, Math.round(Number(val.s) || 0)),
+                om,
+                dm: Math.max(0, Math.round(Number(val.dm) || 0))
+            };
+        }
+    }
+
+    let hmCut = typeof trackerEntry.hmCut === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(trackerEntry.hmCut)
+        ? trackerEntry.hmCut
+        : null;
+    let hmStart = typeof trackerEntry.hmStart === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(trackerEntry.hmStart)
+        ? trackerEntry.hmStart
+        : null;
+
+    if (trackerEntry.h30 && typeof trackerEntry.h30 === 'object') {
+        const closedDates = Object.keys(trackerEntry.h30)
+            .filter(dKey => /^\d{4}-\d{2}-\d{2}$/.test(dKey) && dKey < dateStr && (!hmCut || dKey > hmCut))
+            .sort();
+
+        for (const dKey of closedDates) {
+            const val = trackerEntry.h30[dKey];
+            if (!val || typeof val !== 'object') continue;
+            const om = Math.max(0, Math.round(Number(val.om) || 0));
+            if (om <= 0) continue;
+
+            const ym = dKey.slice(0, 7);
+            const ymIdx = parseYearMonth(ym);
+            if (ymIdx === null) continue;
+            const diff = refYmIdx - ymIdx;
+            if (diff >= 0 && diff <= 11) {
+                const prev = hm[ym] || { d: 0, s: 0, om: 0, dm: 0 };
+                hm[ym] = {
+                    d: prev.d + 1,
+                    s: prev.s + Math.max(0, Math.round(Number(val.s) || 0)),
+                    om: prev.om + om,
+                    dm: prev.dm + Math.max(0, Math.round(Number(val.dm) || 0))
+                };
+                if (!hmStart || dKey < hmStart) hmStart = dKey;
+            }
+            if (!hmCut || dKey > hmCut) hmCut = dKey;
+        }
+    }
+
+    const remainingMonths = Object.keys(hm).sort();
+    if (remainingMonths.length > 0) {
+        const earliestYm = remainingMonths[0];
+        if (!hmStart || hmStart.slice(0, 7) < earliestYm) {
+            hmStart = `${earliestYm}-01`;
+        }
+        trackerEntry.hm = hm;
+        if (hmCut) trackerEntry.hmCut = hmCut;
+        trackerEntry.hmStart = hmStart;
+    } else {
+        delete trackerEntry.hm;
+        delete trackerEntry.hmCut;
+        delete trackerEntry.hmStart;
+    }
+}
+
 /**
  * Capa 3 (volcado único por bloque de 30 min): escribe en UNA sola operación por parque:
  * 1) `park_rides_daily_history/{parkId}_{YYYY-MM-DD}` con todas las transiciones/cambios de los ticks del lote.
@@ -849,14 +938,24 @@ async function flushPerRideBatch(park, dateStr, ticks) {
             if (prevTracker?.h30 && typeof prevTracker.h30 === 'object') {
                 trackerEntry.h30 = prevTracker.h30;
             }
+            if (prevTracker?.hm && typeof prevTracker.hm === 'object') {
+                trackerEntry.hm = prevTracker.hm;
+            }
+            if (typeof prevTracker?.hmCut === 'string') {
+                trackerEntry.hmCut = prevTracker.hmCut;
+            }
+            if (typeof prevTracker?.hmStart === 'string') {
+                trackerEntry.hmStart = prevTracker.hmStart;
+            }
             updatedTrackerRides[key] = trackerEntry;
         }
     });
 
     const effectiveIntervalMinutes = SAMPLES_COUNT > 1 ? INTERVAL_MINUTES : 30;
 
-    // 3. Actualizar acumulado móvil propio de 30 días (`h30`) en el mismo tracker (0 escrituras extra)
+    // 3. Consolidar acumulado mensual de 12 meses (`hm`) antes de purgar `h30` y actualizar `h30` (0 escrituras extra)
     for (const [key, trackerEntry] of Object.entries(updatedTrackerRides)) {
+        updateMonthlyHistory12m(trackerEntry, dateStr);
         const prunedH30 = pruneH30Map(trackerEntry?.h30, dateStr);
         const rideDailySamples = updatedDailyRides[key]?.samples;
         const todaySummary = summarizeRideDayFor30d(rideDailySamples, effectiveIntervalMinutes);
