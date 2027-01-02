@@ -84,6 +84,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 data class ParkStatisticsData(
@@ -2156,21 +2157,14 @@ fun IntradayLineChartCard(
                         modifier = Modifier.fillMaxWidth(),
                         color = Color(0xFF1E2135),
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.05f))
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.06f))
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(100.dp)
-                                .padding(10.dp)
-                        ) {
-                            LineChartCanvas(
-                                points = targetPageData.points,
-                                accentColor = targetPageData.accentColor,
-                                unitLabel = targetPageData.unitLabel,
-                                currentLang = currentLang
-                            )
-                        }
+                        LineChartCanvas(
+                            points = targetPageData.points,
+                            accentColor = targetPageData.accentColor,
+                            unitLabel = targetPageData.unitLabel,
+                            currentLang = currentLang
+                        )
                     }
                 }
             }
@@ -2221,7 +2215,10 @@ private fun LineChartCanvas(
 ) {
     if (points.size < 2) {
         Box(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(126.dp)
+                .padding(10.dp),
             contentAlignment = Alignment.Center
         ) {
             Column(
@@ -2230,13 +2227,20 @@ private fun LineChartCanvas(
             ) {
                 Text(
                     text = TranslationProvider.translate("STATS_COLLECTING_TREND", currentLang),
+                    fontFamily = Outfit,
                     color = Color.White.copy(alpha = 0.6f),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium
                 )
                 if (points.isNotEmpty()) {
                     Text(
-                        text = String.format(TranslationProvider.translate("STATS_LAST_RECORD", currentLang), points.last().second, unitLabel, points.last().first),
+                        text = String.format(
+                            TranslationProvider.translate("STATS_LAST_RECORD", currentLang),
+                            points.last().second,
+                            unitLabel,
+                            points.last().first
+                        ),
+                        fontFamily = Outfit,
                         color = accentColor,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold
@@ -2247,95 +2251,241 @@ private fun LineChartCanvas(
         return
     }
 
-    val maxVal = remember(points) { (points.maxOfOrNull { it.second } ?: 10).coerceAtLeast(10) }
-    val minVal = remember(points) { (points.minOfOrNull { it.second } ?: 0).coerceAtLeast(0) }
-    val range = remember(maxVal, minVal) { (maxVal - minVal).coerceAtLeast(5) }
+    val peakVal = remember(points) { points.maxOfOrNull { it.second } ?: 0 }
+    val maxY = remember(peakVal) { (ceil(maxOf(peakVal, 20) / 10.0).toInt() * 10).coerceAtLeast(20) }
+    val midY = maxY / 2
+    val ySuffix = if (unitLabel == "%") "%" else "m"
+
+    // Intentar posicionar sobre minutos reales del día para dibujar rayitas jerárquicas exactas
+    val parsedMinutes = remember(points) {
+        val raw = points.map { parseHHmmToMinutes(it.first) }
+        if (raw.any { it == null }) {
+            null
+        } else {
+            val base = raw.first()!!
+            val normalized = raw.map { m ->
+                val v = m!!
+                if (v < base - 120) v + 1440 else v
+            }
+            if (normalized.last() > normalized.first()) normalized else null
+        }
+    }
 
     val firstLabel = points.first().first
-    val midLabel = points[points.size / 2].first
     val lastLabel = points.last().first
+    val midLabel = remember(points, parsedMinutes) {
+        if (parsedMinutes != null) {
+            val midMin = ((parsedMinutes.first() + parsedMinutes.last()) / 2) % 1440
+            String.format(Locale.US, "%02d:%02d", midMin / 60, midMin % 60)
+        } else {
+            points[points.size / 2].first
+        }
+    }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Canvas(
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 8.dp, end = 10.dp, top = 10.dp, bottom = 7.dp)
+    ) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .semantics {
-                    val description = points.joinToString(", ") { "${it.first}, ${it.second} $unitLabel" }
-                    contentDescription = "Gráfico lineal mostrando datos históricos. Valores: $description"
-                }
+                .height(92.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val width = size.width
-            val height = size.height
-            val topPadding = 10f
-            val bottomPadding = 6f
-            val usableHeight = height - topPadding - bottomPadding
-
-            val path = Path()
-            val fillPath = Path()
-
-            val stepX = width / (points.size - 1).coerceAtLeast(1)
-
-            // Dibujar línea del eje horizontal X
-            drawLine(
-                color = Color.White.copy(alpha = 0.15f),
-                start = Offset(0f, height),
-                end = Offset(width, height),
-                strokeWidth = 1.dp.toPx()
-            )
-
-            points.forEachIndexed { i, pair ->
-                val x = i * stepX
-                val normalizedY = (pair.second - minVal).toFloat() / range
-                val y = height - bottomPadding - (normalizedY * usableHeight)
-
-                // Dibujar marcas de graduación (ticks) en el eje X
-                drawLine(
-                    color = Color.White.copy(alpha = 0.25f),
-                    start = Offset(x, height),
-                    end = Offset(x, height - 3.dp.toPx()),
-                    strokeWidth = 1.dp.toPx()
+            Column(
+                modifier = Modifier
+                    .width(28.dp)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End
+            ) {
+                Text(
+                    text = "$maxY$ySuffix",
+                    fontFamily = Outfit,
+                    fontSize = 9.5.sp,
+                    color = Color(0xFFB4BCD6),
+                    maxLines = 1
                 )
-
-                if (i == 0) {
-                    path.moveTo(x, y)
-                    fillPath.moveTo(x, height)
-                    fillPath.lineTo(x, y)
-                } else {
-                    path.lineTo(x, y)
-                    fillPath.lineTo(x, y)
-                }
-
-                if (i == points.size - 1) {
-                    fillPath.lineTo(x, height)
-                    fillPath.close()
-                }
+                Text(
+                    text = "$midY$ySuffix",
+                    fontFamily = Outfit,
+                    fontSize = 9.5.sp,
+                    color = Color(0xFFB4BCD6),
+                    maxLines = 1
+                )
+                Text(
+                    text = "0$ySuffix",
+                    fontFamily = Outfit,
+                    fontSize = 9.5.sp,
+                    color = Color(0xFFB4BCD6),
+                    maxLines = 1
+                )
             }
 
-            drawPath(
-                path = fillPath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(accentColor.copy(alpha = 0.25f), Color.Transparent)
-                )
-            )
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .semantics {
+                        val description = points.joinToString(", ") { "${it.first}, ${it.second} $unitLabel" }
+                        contentDescription = "Gráfico lineal mostrando datos históricos. Valores: $description"
+                    }
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@Canvas
 
-            drawPath(
-                path = path,
-                color = accentColor,
-                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
+                fun yFor(value: Int): Float = h - (value.coerceIn(0, maxY) / maxY.toFloat()) * h
+
+                // 1. Guías horizontales superior y media
+                listOf(0f, 0.5f).forEach { frac ->
+                    val y = h * frac
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.07f),
+                        start = Offset(0f, y),
+                        end = Offset(w, y),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+
+                // 2. Curva principal + relleno degradado
+                val linePath = Path()
+                val fillPath = Path()
+                val minMinute = parsedMinutes?.first() ?: 0
+                val maxMinute = parsedMinutes?.last() ?: 0
+                val spanMin = (maxMinute - minMinute).coerceAtLeast(1).toFloat()
+                val stepX = w / (points.size - 1).coerceAtLeast(1)
+
+                var lastX = 0f
+                var lastY = h
+
+                points.forEachIndexed { i, pair ->
+                    val x = if (parsedMinutes != null) {
+                        ((parsedMinutes[i] - minMinute) / spanMin).coerceIn(0f, 1f) * w
+                    } else {
+                        i * stepX
+                    }
+                    val y = yFor(pair.second)
+                    lastX = x
+                    lastY = y
+
+                    if (i == 0) {
+                        linePath.moveTo(x, y)
+                        fillPath.moveTo(x, h)
+                        fillPath.lineTo(x, y)
+                    } else {
+                        linePath.lineTo(x, y)
+                        fillPath.lineTo(x, y)
+                    }
+                    if (i == points.lastIndex) {
+                        fillPath.lineTo(x, h)
+                        fillPath.close()
+                    }
+                }
+
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(accentColor.copy(alpha = 0.24f), Color.Transparent)
+                    )
+                )
+                drawPath(
+                    path = linePath,
+                    color = accentColor,
+                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+
+                // 3. Halo suave en el punto actual en vivo
+                val lastOffset = Offset(lastX, lastY)
+                drawCircle(
+                    color = accentColor.copy(alpha = 0.28f),
+                    radius = 5.5.dp.toPx(),
+                    center = lastOffset
+                )
+                drawCircle(
+                    color = accentColor,
+                    radius = 2.8.dp.toPx(),
+                    center = lastOffset
+                )
+
+                // 4. Línea base del eje X + rayitas jerárquicas de tiempo
+                drawLine(
+                    color = Color.White.copy(alpha = 0.16f),
+                    start = Offset(0f, h),
+                    end = Offset(w, h),
+                    strokeWidth = 1.dp.toPx()
+                )
+                val majorTickH = 5.dp.toPx()
+                val minorTickH = 2.5.dp.toPx()
+                val tickStroke = 1.dp.toPx()
+
+                if (parsedMinutes != null) {
+                    val spanInt = (maxMinute - minMinute).coerceAtLeast(1)
+                    val (minorStep, majorStep) = when {
+                        spanInt <= 240 -> 15 to 60
+                        spanInt <= 780 -> 30 to 60
+                        else -> 60 to 120
+                    }
+                    var tickM = ((minMinute + minorStep - 1) / minorStep) * minorStep
+                    while (tickM <= maxMinute) {
+                        val tx = ((tickM - minMinute) / spanMin).coerceIn(0f, 1f) * w
+                        val isMajor = (tickM % majorStep) == 0
+                        drawLine(
+                            color = Color.White.copy(alpha = if (isMajor) 0.34f else 0.18f),
+                            start = Offset(tx, h),
+                            end = Offset(tx, h - if (isMajor) majorTickH else minorTickH),
+                            strokeWidth = tickStroke
+                        )
+                        tickM += minorStep
+                    }
+                } else {
+                    val tickCount = points.size.coerceIn(2, 17)
+                    val tickStepX = w / (tickCount - 1)
+                    for (i in 0 until tickCount) {
+                        val tx = i * tickStepX
+                        val isMajor = (i % 2) == 0
+                        drawLine(
+                            color = Color.White.copy(alpha = if (isMajor) 0.34f else 0.18f),
+                            start = Offset(tx, h),
+                            end = Offset(tx, h - if (isMajor) majorTickH else minorTickH),
+                            strokeWidth = tickStroke
+                        )
+                    }
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.height(3.dp))
+        Spacer(modifier = Modifier.height(5.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 34.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = firstLabel, color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp, fontWeight = FontWeight.Medium)
-            Text(text = midLabel, color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp, fontWeight = FontWeight.Medium)
-            Text(text = lastLabel, color = Color.White.copy(alpha = 0.6f), fontSize = 10.sp, fontWeight = FontWeight.Medium)
+            Text(
+                text = firstLabel,
+                fontFamily = Outfit,
+                color = Color.White.copy(alpha = 0.62f),
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = midLabel,
+                fontFamily = Outfit,
+                color = Color.White.copy(alpha = 0.62f),
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Text(
+                text = lastLabel,
+                fontFamily = Outfit,
+                color = Color.White.copy(alpha = 0.62f),
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
@@ -2681,7 +2831,7 @@ private fun HourlyForecastChartCard(
     StatDetailCard {
         Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             val tzOffset = remember(park, activeDateStr) { getParkTimeZoneOffsetHours(park.timeZone, activeDateStr) }
 
@@ -2697,6 +2847,7 @@ private fun HourlyForecastChartCard(
                     Text(text = "🔮", fontSize = 13.sp)
                     Text(
                         text = TranslationProvider.translate("STATS_HOURLY_FORECAST_TITLE", currentLang),
+                        fontFamily = Outfit,
                         color = Color.White.copy(alpha = 0.85f),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
@@ -2707,7 +2858,12 @@ private fun HourlyForecastChartCard(
                 if (maxHourObj != null && maxHourObj.predictedWaitTime > 0) {
                     val localPeakHour = (maxHourObj.hour + tzOffset + 24) % 24
                     Text(
-                        text = String.format(TranslationProvider.translate("STATS_PEAK_PREFIX", currentLang), localPeakHour.toString(), maxHourObj.predictedWaitTime),
+                        text = String.format(
+                            TranslationProvider.translate("STATS_PEAK_PREFIX", currentLang),
+                            localPeakHour.toString(),
+                            maxHourObj.predictedWaitTime
+                        ),
+                        fontFamily = Outfit,
                         color = getCrowdColor(maxHourObj.crowdLevel),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
@@ -2715,19 +2871,12 @@ private fun HourlyForecastChartCard(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(90.dp)
-                    .padding(top = 4.dp, bottom = 2.dp)
-            ) {
-                HourlyForecastCanvas(
-                    hourlyList = hourlyList,
-                    isToday = isToday,
-                    timeZoneId = park.timeZone,
-                    activeDateStr = activeDateStr
-                )
-            }
+            HourlyForecastCanvas(
+                hourlyList = hourlyList,
+                isToday = isToday,
+                timeZoneId = park.timeZone,
+                activeDateStr = activeDateStr
+            )
         }
     }
 }
@@ -2741,9 +2890,10 @@ private fun HourlyForecastCanvas(
 ) {
     if (hourlyList.isEmpty()) return
 
-    val maxWait = remember(hourlyList) { (hourlyList.maxOfOrNull { it.predictedWaitTime } ?: 10).coerceAtLeast(10) }
-    val minWait = remember(hourlyList) { (hourlyList.minOfOrNull { it.predictedWaitTime } ?: 0).coerceAtLeast(0) }
-    val range = remember(maxWait, minWait) { (maxWait - minWait).coerceAtLeast(5) }
+    val maxWait = remember(hourlyList) { hourlyList.maxOfOrNull { it.predictedWaitTime } ?: 0 }
+    val minWait = remember(hourlyList) { hourlyList.minOfOrNull { it.predictedWaitTime } ?: 0 }
+    val maxY = remember(maxWait) { (ceil(maxOf(maxWait, 20) / 10.0).toInt() * 10).coerceAtLeast(20) }
+    val midY = maxY / 2
 
     val tzOffset = remember(timeZoneId, activeDateStr) { getParkTimeZoneOffsetHours(timeZoneId, activeDateStr) }
     val currentLocalHour = remember(timeZoneId) {
@@ -2753,93 +2903,181 @@ private fun HourlyForecastCanvas(
             Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         }
     }
+    val gold = Color(0xFFFFD54F)
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        Canvas(
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF151829))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp))
+            .padding(start = 8.dp, end = 10.dp, top = 10.dp, bottom = 7.dp)
+    ) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .semantics {
-                    val forecastDesc = hourlyList.joinToString(", ") { "A las ${it.hour}:00 horas, espera estimada de ${it.predictedWaitTime} minutos" }
-                    contentDescription = "Gráfica de previsión por horas para la atracción. Valores: $forecastDesc"
-                }
+                .height(92.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            val width = size.width
-            val height = size.height
-            val topPadding = 12f
-            val bottomPadding = 6f
-            val usableHeight = height - topPadding - bottomPadding
-
-            val path = Path()
-            val fillPath = Path()
-
-            val stepX = width / (hourlyList.size - 1).coerceAtLeast(1)
-
-            drawLine(
-                color = Color.White.copy(alpha = 0.15f),
-                start = Offset(0f, height),
-                end = Offset(width, height),
-                strokeWidth = 1.dp.toPx()
-            )
-
-            hourlyList.forEachIndexed { i, item ->
-                val x = i * stepX
-                val normalizedY = (item.predictedWaitTime - minWait).toFloat() / range
-                val y = height - bottomPadding - (normalizedY * usableHeight)
-
-                val localHour = (item.hour + tzOffset + 24) % 24
-
-                if (i == 0) {
-                    path.moveTo(x, y)
-                    fillPath.moveTo(x, height)
-                    fillPath.lineTo(x, y)
-                } else {
-                    path.lineTo(x, y)
-                    fillPath.lineTo(x, y)
-                }
-
-                if (i == hourlyList.size - 1) {
-                    fillPath.lineTo(x, height)
-                    fillPath.close()
-                }
-
-                if (isToday && localHour == currentLocalHour) {
-                    drawLine(
-                        color = Color(0xFFFFD54F),
-                        start = Offset(x, 0f),
-                        end = Offset(x, height),
-                        strokeWidth = 1.5.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
-                    )
-                }
-
-                if (item.predictedWaitTime == maxWait || item.predictedWaitTime == minWait) {
-                    drawCircle(
-                        color = if (item.predictedWaitTime == maxWait) Color(0xFFFF8A80) else Color(0xFFAED581),
-                        radius = 3.dp.toPx(),
-                        center = Offset(x, y)
-                    )
-                }
+            Column(
+                modifier = Modifier
+                    .width(28.dp)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.End
+            ) {
+                Text(
+                    text = "${maxY}m",
+                    fontFamily = Outfit,
+                    fontSize = 9.5.sp,
+                    color = Color(0xFFB4BCD6),
+                    maxLines = 1
+                )
+                Text(
+                    text = "${midY}m",
+                    fontFamily = Outfit,
+                    fontSize = 9.5.sp,
+                    color = Color(0xFFB4BCD6),
+                    maxLines = 1
+                )
+                Text(
+                    text = "0m",
+                    fontFamily = Outfit,
+                    fontSize = 9.5.sp,
+                    color = Color(0xFFB4BCD6),
+                    maxLines = 1
+                )
             }
 
-            drawPath(
-                path = fillPath,
-                brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFFFFD54F).copy(alpha = 0.25f), Color.Transparent)
-                )
-            )
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxSize()
+                    .semantics {
+                        val forecastDesc = hourlyList.joinToString(", ") {
+                            "A las ${it.hour}:00 horas, espera estimada de ${it.predictedWaitTime} minutos"
+                        }
+                        contentDescription = "Gráfica de previsión por horas para la atracción. Valores: $forecastDesc"
+                    }
+            ) {
+                val w = size.width
+                val h = size.height
+                if (w <= 0f || h <= 0f) return@Canvas
 
-            drawPath(
-                path = path,
-                color = Color(0xFFFFD54F),
-                style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
+                val stepX = w / (hourlyList.size - 1).coerceAtLeast(1)
+                fun yFor(wait: Int): Float = h - (wait.coerceIn(0, maxY) / maxY.toFloat()) * h
+
+                // 1. Líneas guía horizontales
+                listOf(0f, 0.5f).forEach { frac ->
+                    val y = h * frac
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.07f),
+                        start = Offset(0f, y),
+                        end = Offset(w, y),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                }
+
+                // 2. Curva + relleno + línea vertical de hora actual
+                val path = Path()
+                val fillPath = Path()
+
+                hourlyList.forEachIndexed { i, item ->
+                    val x = i * stepX
+                    val y = yFor(item.predictedWaitTime)
+                    val localHour = (item.hour + tzOffset + 24) % 24
+
+                    if (i == 0) {
+                        path.moveTo(x, y)
+                        fillPath.moveTo(x, h)
+                        fillPath.lineTo(x, y)
+                    } else {
+                        path.lineTo(x, y)
+                        fillPath.lineTo(x, y)
+                    }
+
+                    if (i == hourlyList.lastIndex) {
+                        fillPath.lineTo(x, h)
+                        fillPath.close()
+                    }
+
+                    if (isToday && localHour == currentLocalHour) {
+                        drawLine(
+                            color = gold.copy(alpha = 0.85f),
+                            start = Offset(x, 0f),
+                            end = Offset(x, h),
+                            strokeWidth = 1.5.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
+                        )
+                    }
+                }
+
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(gold.copy(alpha = 0.24f), Color.Transparent)
+                    )
+                )
+
+                drawPath(
+                    path = path,
+                    color = gold,
+                    style = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+
+                // 3. Puntos destacados de mínimo y máximo
+                hourlyList.forEachIndexed { i, item ->
+                    if (item.predictedWaitTime == maxWait || item.predictedWaitTime == minWait) {
+                        val x = i * stepX
+                        val y = yFor(item.predictedWaitTime)
+                        drawCircle(
+                            color = if (item.predictedWaitTime == maxWait) Color(0xFFFF8A80) else Color(0xFFAED581),
+                            radius = 3.2.dp.toPx(),
+                            center = Offset(x, y)
+                        )
+                    }
+                }
+
+                // 4. Línea base del eje X + rayitas jerárquicas
+                drawLine(
+                    color = Color.White.copy(alpha = 0.16f),
+                    start = Offset(0f, h),
+                    end = Offset(w, h),
+                    strokeWidth = 1.dp.toPx()
+                )
+                val majorTickH = 5.dp.toPx()
+                val minorTickH = 2.5.dp.toPx()
+                val tickStroke = 1.dp.toPx()
+                val denseHours = hourlyList.size > 14
+
+                hourlyList.forEachIndexed { i, _ ->
+                    val x = i * stepX
+                    val isMajor = !denseHours || (i % 2 == 0)
+                    drawLine(
+                        color = Color.White.copy(alpha = if (isMajor) 0.34f else 0.18f),
+                        start = Offset(x, h),
+                        end = Offset(x, h - if (isMajor) majorTickH else minorTickH),
+                        strokeWidth = tickStroke
+                    )
+                    if (!denseHours && i < hourlyList.lastIndex) {
+                        val midX = x + stepX / 2f
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.18f),
+                            start = Offset(midX, h),
+                            end = Offset(midX, h - minorTickH),
+                            strokeWidth = tickStroke
+                        )
+                    }
+                }
+            }
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        Spacer(modifier = Modifier.height(5.dp))
 
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 34.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -2849,15 +3087,33 @@ private fun HourlyForecastCanvas(
 
             first?.let {
                 val h = (it.hour + tzOffset + 24) % 24
-                Text(text = "${h}:00h", color = Color.White.copy(alpha = 0.55f), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "${h}:00h",
+                    fontFamily = Outfit,
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
             mid?.let {
                 val h = (it.hour + tzOffset + 24) % 24
-                Text(text = "${h}:00h", color = Color.White.copy(alpha = 0.55f), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "${h}:00h",
+                    fontFamily = Outfit,
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
             last?.let {
                 val h = (it.hour + tzOffset + 24) % 24
-                Text(text = "${h}:00h", color = Color.White.copy(alpha = 0.55f), fontSize = 9.5.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = "${h}:00h",
+                    fontFamily = Outfit,
+                    color = Color.White.copy(alpha = 0.62f),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
             }
         }
     }

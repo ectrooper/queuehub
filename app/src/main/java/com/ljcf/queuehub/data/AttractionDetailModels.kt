@@ -168,11 +168,26 @@ data class Reliability30dSummary(
     val operatingDays: Int = 0,
     val totalDownCount: Int = 0,
     val availabilityPercentage: Int? = null,
+    val avgDownDurationMinutes: Int? = null,
     val isLiveMerged: Boolean = false,
     val windowDays: Int = 30,
 ) {
     fun hasMeaningfulData(): Boolean =
         daysTracked > 0 && (operatingDays > 0 || totalDownCount > 0 || availabilityPercentage != null)
+}
+
+@Keep
+data class ParkFanDowntimeSummary(
+    val basis: String? = null,
+    val windowDays: Int = 90,
+    val outages: Int = 0,
+    val observedDays: Int = 0,
+    val medianMinutes: Int? = null,
+    val longestMinutes: Int? = null,
+    val downShare: Double? = null,
+) {
+    fun hasMeaningfulData(): Boolean =
+        windowDays > 0 && observedDays > 0 && (downShare != null || outages > 0)
 }
 
 @Keep
@@ -188,6 +203,7 @@ data class ParkFanAttractionStats(
     val ropeDrop: RopeDropAdvice? = null,
     val typicalWaits: TypicalWaitsSummary? = null,
     val reliability30d: Reliability30dSummary? = null,
+    val downtime: ParkFanDowntimeSummary? = null,
 ) {
     fun hasRecommendations(): Boolean {
         return bestVisitTimes.isNotEmpty() ||
@@ -253,6 +269,34 @@ data class DailyReliabilityEntry(
 )
 
 @Keep
+data class MonthlyReliabilityEntry(
+    val operatingDays: Int = 0,
+    val stops: Int = 0,
+    val operatingMinutes: Int = 0,
+    val downMinutes: Int = 0,
+)
+
+enum class LongTermReliabilitySource {
+    OWN_TRACKER,
+    PARK_FAN_90D,
+}
+
+@Keep
+data class LongTermReliabilitySummary(
+    val source: LongTermReliabilitySource,
+    val windowMonths: Int? = null,
+    val windowDays: Int? = null,
+    val avgDownMinutesPerDay: Int? = null,
+    val availabilityPercentage: Int? = null,
+    val totalStops: Int = 0,
+    val medianDownMinutes: Int? = null,
+    val operatingDays: Int = 0,
+) {
+    fun hasMeaningfulData(): Boolean =
+        operatingDays > 0 && (availabilityPercentage != null || avgDownMinutesPerDay != null || totalStops > 0)
+}
+
+@Keep
 data class RideStatusTrackerEntry(
     val canonicalKey: String = "",
     val entityId: String? = null,
@@ -265,6 +309,9 @@ data class RideStatusTrackerEntry(
     val lastOperatingTime: String? = null,     // HH:mm local del parque
     val observedTransition: Boolean = false,
     val recent30d: Map<String, DailyReliabilityEntry> = emptyMap(),
+    val monthly12m: Map<String, MonthlyReliabilityEntry> = emptyMap(),
+    val monthlyCutoffDate: String? = null,     // hmCut (YYYY-MM-DD)
+    val monthlyStartDate: String? = null,      // hmStart (YYYY-MM-DD)
 )
 
 @Keep
@@ -283,6 +330,7 @@ data class RideAvailabilitySummary(
     val samples: List<RideDailySample> = emptyList(),
     val intervalMinutes: Int = 30,
     val minWaitToday: Int? = null,
+    val minWaitTimeToday: String? = null,
     val avgWaitToday: Int? = null,
     val maxWaitToday: Int? = null,
     val maxWaitTimeToday: String? = null,
@@ -331,6 +379,7 @@ data class AttractionDetailBundle(
     val availability: RideAvailabilitySummary = RideAvailabilitySummary(),
     val trackerEntry: RideStatusTrackerEntry? = null,
     val mergedReliability30d: Reliability30dSummary? = null,
+    val longTermReliability: LongTermReliabilitySummary? = null,
     val googleRating: AttractionGoogleRating? = null,
     val parkTodayDate: String = "",
     val isLoading: Boolean = false,
@@ -347,5 +396,6 @@ data class AttractionDetailBundle(
             availability.currentStopNotice != null ||
             (parkFanStats?.hourlyForecast?.isNotEmpty() == true) ||
             (parkFanStats?.hasRecommendations() == true) ||
-            (parkFanStats?.reliability30d?.hasMeaningfulData() == true)
+            (parkFanStats?.reliability30d?.hasMeaningfulData() == true) ||
+            (longTermReliability?.hasMeaningfulData() == true)
 }

@@ -53,6 +53,7 @@ class AttractionDetailRepositoryTest {
         )
 
         assertEquals(25, summary.minWaitToday)
+        assertEquals("11:12", summary.minWaitTimeToday)
         assertEquals(41, summary.avgWaitToday) // (25+40+55+45)/4 = 41.25 -> 41
         assertEquals(55, summary.maxWaitToday)
         assertEquals("13:12", summary.maxWaitTimeToday)
@@ -460,8 +461,8 @@ class AttractionDetailRepositoryTest {
         )
         assertEquals(0, longClosed.interruptionCount)
 
-        // 3) En la última hora antes del cierre oficial (<=60 min) -> NO falso positivo
-        val nearClosing = computeAvailabilitySummary(
+        // 3) Faltando >30 min al cierre (40 min) -> sí cuenta como cierre temporal en curso (p. ej. Furius Baco a las 18:17 con cierre 19:00)
+        val beforeClosingGuard = computeAvailabilitySummary(
             samples = listOf(
                 RideDailySample("16:31", 25, RideSampleStatus.OPERATING),
                 RideDailySample("17:15", null, RideSampleStatus.CLOSED),
@@ -470,6 +471,22 @@ class AttractionDetailRepositoryTest {
             liveRide = liveClosed,
             todayDate = "2026-12-26",
             nowLocalTime = "17:20",
+            isParkOpen = true,
+            parkClosingTimeHHmm = "18:00",
+        )
+        assertEquals(1, beforeClosingGuard.interruptionCount)
+        assertTrue(beforeClosingGuard.intervals.single().isOngoing)
+
+        // 4) En los últimos 30 min antes del cierre oficial (<=30 min) -> NO falso positivo por corte de colas
+        val nearClosing = computeAvailabilitySummary(
+            samples = listOf(
+                RideDailySample("16:31", 25, RideSampleStatus.OPERATING),
+                RideDailySample("17:31", null, RideSampleStatus.CLOSED),
+            ),
+            intervalMinutes = 30,
+            liveRide = liveClosed,
+            todayDate = "2026-12-26",
+            nowLocalTime = "17:35",
             isParkOpen = true,
             parkClosingTimeHHmm = "18:00",
         )
@@ -878,5 +895,325 @@ class AttractionDetailRepositoryTest {
         assertNotNull(merged)
         assertEquals(3, merged!!.windowDays)
         assertEquals(1, merged.totalDownCount)
+        assertEquals(20, merged.avgDownDurationMinutes)
+    }
+
+    @Test
+    fun computeMergedReliability30d_computesAverageOutageDurationFromOwnStopsOnly() {
+        val tracker = RideStatusTrackerEntry(
+            canonicalKey = "batman",
+            recent30d = mapOf(
+                "2026-12-26" to DailyReliabilityEntry(stops = 2, operatingMinutes = 400, downMinutes = 50),
+                "2026-12-27" to DailyReliabilityEntry(stops = 1, operatingMinutes = 420, downMinutes = 25),
+            ),
+        )
+        val today = RideAvailabilitySummary(
+            operatingMinutesToday = 300,
+            unavailableMinutesToday = 15,
+            interruptionCount = 1,
+            intervals = listOf(
+                RideAvailabilityInterval("12:30", "12:45", 15, RideAvailabilityIssueType.TEMP_CLOSURE, isOngoing = false),
+            ),
+        )
+        val parkFan = Reliability30dSummary(
+            daysTracked = 30,
+            operatingDays = 29,
+            totalDownCount = 20,
+        )
+
+        // Propios: 4 paradas y 90 min -> 22.5 -> 23 min (nunca 90 / 21)
+        val mergedWithParkFan = computeMergedReliability30d(
+            parkFanReliability = parkFan,
+            trackerEntry = tracker,
+            todayAvailability = today,
+            todayDate = "2026-12-29",
+            parkReportsDownInParkFan = true,
+        )
+        assertNotNull(mergedWithParkFan)
+        assertEquals(21, mergedWithParkFan!!.totalDownCount)
+        assertEquals(23, mergedWithParkFan.avgDownDurationMinutes)
+    }
+
+    @Test
+    fun computeMergedReliability30d_hidesAverageOutageDurationForSingleOngoingStop() {
+        val tracker = RideStatusTrackerEntry(
+            canonicalKey = "superman",
+            recent30d = mapOf(
+                "2026-12-28" to DailyReliabilityEntry(stops = 0, operatingMinutes = 420, downMinutes = 0),
+            ),
+        )
+        val today = RideAvailabilitySummary(
+            operatingMinutesToday = 200,
+            unavailableMinutesToday = 3,
+            interruptionCount = 1,
+            intervals = listOf(
+                RideAvailabilityInterval("17:50", "17:53", 3, RideAvailabilityIssueType.CONFIRMED_DOWN, isOngoing = true),
+            ),
+        )
+
+        val merged = computeMergedReliability30d(
+            parkFanReliability = null,
+            trackerEntry = tracker,
+            todayAvailability = today,
+            todayDate = "2026-12-29",
+            parkReportsDownInParkFan = false,
+        )
+        assertNotNull(merged)
+        assertEquals(1, merged!!.totalDownCount)
+        assertNull(merged.avgDownDurationMinutes)
+    }
+
+    @Test
+    fun parseStatsDocument_parsesParkFanDowntimeSummary() {
+        val raw = mapOf<String, Any>(
+            "parkId" to "dlp",
+            "attractions" to mapOf(
+                "big thunder mountain" to mapOf(
+                    "slug" to "big-thunder-mountain",
+                    "name" to "Big Thunder Mountain",
+                    "downtime" to mapOf(
+                        "basis" to "operating_hours",
+                        "windowDays" to 90L,
+                        "outages" to 105L,
+                        "observedDays" to 88L,
+                        "medianMinutes" to 60L,
+                        "longestMinutes" to 210L,
+                        "downShare" to 0.0869,
+                    ),
+                ),
+                "empty_downtime" to mapOf(
+                    "slug" to "empty",
+                    "name" to "Empty",
+                    "downtime" to mapOf(
+                        "windowDays" to 90L,
+                        "observedDays" to 0L,
+                        "outages" to 0L,
+                    ),
+                ),
+            ),
+        )
+
+        val parsed = parseStatsDocument(raw)
+        val btm = parsed["big thunder mountain"]
+        assertNotNull(btm)
+        val dt = btm!!.downtime
+        assertNotNull(dt)
+        assertTrue(dt!!.hasMeaningfulData())
+        assertEquals(90, dt.windowDays)
+        assertEquals(105, dt.outages)
+        assertEquals(88, dt.observedDays)
+        assertEquals(60, dt.medianMinutes)
+        assertEquals(210, dt.longestMinutes)
+        assertEquals(0.0869, dt.downShare!!, 0.0001)
+
+        val empty = parsed["empty downtime"]
+        assertNotNull(empty)
+        assertNull(empty!!.downtime)
+    }
+
+    @Test
+    fun parseStatusTrackerDocument_parsesMonthly12mRollupsAndMetadata() {
+        val raw = mapOf<String, Any>(
+            "parkId" to "warner",
+            "rides" to mapOf(
+                "batman gotham city escape" to mapOf(
+                    "name" to "Batman Gotham City Escape",
+                    "st" to "O",
+                    "hmCut" to "2027-05-31",
+                    "hmStart" to "2027-01-02",
+                    "hm" to mapOf(
+                        "2027-01" to mapOf("d" to 20L, "s" to 4L, "om" to 9600L, "dm" to 180L),
+                        "2027-02" to mapOf("d" to 15L, "s" to 2L, "om" to 7200L, "dm" to 90L),
+                        "2027-03" to mapOf("d" to 0L, "s" to 0L, "om" to 0L, "dm" to 0L),
+                    ),
+                ),
+            ),
+        )
+
+        val parsed = parseStatusTrackerDocument(raw)
+        val entry = parsed["batman gotham city escape"]
+        assertNotNull(entry)
+        assertEquals("2027-05-31", entry!!.monthlyCutoffDate)
+        assertEquals("2027-01-02", entry.monthlyStartDate)
+        assertEquals(2, entry.monthly12m.size)
+        assertEquals(
+            MonthlyReliabilityEntry(operatingDays = 20, stops = 4, operatingMinutes = 9600, downMinutes = 180),
+            entry.monthly12m["2027-01"],
+        )
+        assertEquals(
+            MonthlyReliabilityEntry(operatingDays = 15, stops = 2, operatingMinutes = 7200, downMinutes = 90),
+            entry.monthly12m["2027-02"],
+        )
+    }
+
+    @Test
+    fun computeLongTermReliability_usesParkFan90dWhileOwnHistoryUnder90Days() {
+        val parkFanDowntime = ParkFanDowntimeSummary(
+            basis = "operating_hours",
+            windowDays = 90,
+            outages = 105,
+            observedDays = 88,
+            medianMinutes = 60,
+            downShare = 0.0869,
+        )
+        val tracker = RideStatusTrackerEntry(
+            canonicalKey = "big thunder mountain",
+            monthlyStartDate = "2027-01-02",
+            monthlyCutoffDate = "2027-02-28",
+            monthly12m = mapOf(
+                "2027-01" to MonthlyReliabilityEntry(operatingDays = 25, stops = 10, operatingMinutes = 12000, downMinutes = 400),
+                "2027-02" to MonthlyReliabilityEntry(operatingDays = 20, stops = 8, operatingMinutes = 9600, downMinutes = 300),
+            ),
+        )
+        val today = RideAvailabilitySummary(operatingMinutesToday = 300, unavailableMinutesToday = 0, interruptionCount = 0)
+
+        // Span de 62 días (<= 90d) -> debe seguir usando park.fan 90d mientras se llena nuestra BD
+        val result = computeLongTermReliability(
+            parkFanDowntime = parkFanDowntime,
+            trackerEntry = tracker,
+            todayAvailability = today,
+            todayDate = "2027-03-05",
+        )
+        assertNotNull(result)
+        assertEquals(LongTermReliabilitySource.PARK_FAN_90D, result!!.source)
+        assertEquals(90, result.windowDays)
+        assertNull(result.windowMonths)
+        assertEquals(91, result.availabilityPercentage)
+        assertEquals(105, result.totalStops)
+        assertEquals(60, result.medianDownMinutes)
+    }
+
+    @Test
+    fun computeLongTermReliability_hidesOwnDataWithoutParkFanUntilThresholdReached() {
+        val trackerShortSpan = RideStatusTrackerEntry(
+            canonicalKey = "superman",
+            monthlyStartDate = "2027-01-02",
+            monthlyCutoffDate = "2027-02-01",
+            monthly12m = mapOf(
+                "2027-01" to MonthlyReliabilityEntry(operatingDays = 20, stops = 3, operatingMinutes = 9000, downMinutes = 120),
+            ),
+        )
+        val today = RideAvailabilitySummary(operatingMinutesToday = 300, unavailableMinutesToday = 0, interruptionCount = 0)
+
+        // 35 días de span (< 45d) -> oculto para no duplicar la línea de últimos 30 días
+        assertNull(
+            computeLongTermReliability(
+                parkFanDowntime = null,
+                trackerEntry = trackerShortSpan,
+                todayAvailability = today,
+                todayDate = "2027-02-06",
+            ),
+        )
+
+        // 60 días de span pero solo 10 días operativos (< 15) -> todavía oculto
+        val trackerFewOpDays = RideStatusTrackerEntry(
+            canonicalKey = "superman",
+            monthlyStartDate = "2027-01-02",
+            monthlyCutoffDate = "2027-02-28",
+            monthly12m = mapOf(
+                "2027-01" to MonthlyReliabilityEntry(operatingDays = 5, stops = 1, operatingMinutes = 2000, downMinutes = 30),
+                "2027-02" to MonthlyReliabilityEntry(operatingDays = 4, stops = 1, operatingMinutes = 1800, downMinutes = 20),
+            ),
+        )
+        assertNull(
+            computeLongTermReliability(
+                parkFanDowntime = null,
+                trackerEntry = trackerFewOpDays,
+                todayAvailability = today,
+                todayDate = "2027-03-03",
+            ),
+        )
+    }
+
+    @Test
+    fun computeLongTermReliability_showsDynamicMonthsWithoutParkFanAndAvoidsDoubleCounting() {
+        // 5 meses de datos en un parque sin park.fan downtime (ej. Warner):
+        // hm cubre hasta hmCut=2027-05-31, h30 tiene un día ya plegado (2027-05-31, debe ignorarse)
+        // y un día posterior (2027-06-01, debe sumarse) + hoy en vivo (2027-06-02).
+        val tracker = RideStatusTrackerEntry(
+            canonicalKey = "batman gotham city escape",
+            monthlyStartDate = "2027-01-02",
+            monthlyCutoffDate = "2027-05-31",
+            monthly12m = mapOf(
+                "2027-01" to MonthlyReliabilityEntry(operatingDays = 10, stops = 2, operatingMinutes = 4800, downMinutes = 100),
+                "2027-02" to MonthlyReliabilityEntry(operatingDays = 10, stops = 2, operatingMinutes = 4800, downMinutes = 100),
+                "2027-03" to MonthlyReliabilityEntry(operatingDays = 12, stops = 3, operatingMinutes = 5760, downMinutes = 120),
+                "2027-04" to MonthlyReliabilityEntry(operatingDays = 14, stops = 2, operatingMinutes = 6720, downMinutes = 140),
+                "2027-05" to MonthlyReliabilityEntry(operatingDays = 12, stops = 3, operatingMinutes = 5760, downMinutes = 140),
+            ),
+            recent30d = mapOf(
+                // Ya incluido en hm (<= hmCut) -> NO debe sumarse dos veces
+                "2027-05-31" to DailyReliabilityEntry(stops = 9, operatingMinutes = 9999, downMinutes = 999),
+                // Posterior a hmCut y anterior a today -> SÍ debe sumarse
+                "2027-06-01" to DailyReliabilityEntry(stops = 1, operatingMinutes = 500, downMinutes = 60),
+                // Día de hoy en tracker con datos parciales (se fusiona con maxOf frente a todayAvailability en vivo)
+                "2027-06-02" to DailyReliabilityEntry(stops = 1, operatingMinutes = 100, downMinutes = 20),
+            ),
+        )
+        val today = RideAvailabilitySummary(
+            operatingMinutesToday = 460,
+            unavailableMinutesToday = 60,
+            interruptionCount = 1,
+        )
+
+        // Totales esperados:
+        // opDays = 10+10+12+14+12 + 1 (06-01) + 1 (06-02) = 60 días
+        // stops = 2+2+3+2+3 + 1 + 1 = 14 paradas
+        // dm = 100+100+120+140+140 + 60 + 60 = 720 min -> 720 / 60 = 12 min/día
+        // om = 4800+4800+5760+6720+5760 + 500 + 460 = 28800 -> pct = 28800 / (28800 + 720) = 97.56% -> 98%
+        // span = 2027-01-02 a 2027-06-02 = 152 días -> (152 + 15) / 30 = 5 meses
+        val result = computeLongTermReliability(
+            parkFanDowntime = null,
+            trackerEntry = tracker,
+            todayAvailability = today,
+            todayDate = "2027-06-02",
+        )
+        assertNotNull(result)
+        assertEquals(LongTermReliabilitySource.OWN_TRACKER, result!!.source)
+        assertEquals(5, result.windowMonths)
+        assertEquals(60, result.operatingDays)
+        assertEquals(14, result.totalStops)
+        assertEquals(12, result.avgDownMinutesPerDay)
+        assertEquals(98, result.availabilityPercentage)
+    }
+
+    @Test
+    fun computeLongTermReliability_takesOverFromParkFanAfter90DaysAndCapsAt12Months() {
+        val parkFanDowntime = ParkFanDowntimeSummary(
+            basis = "operating_hours",
+            windowDays = 90,
+            outages = 105,
+            observedDays = 88,
+            medianMinutes = 60,
+            downShare = 0.0869,
+        )
+        // 14 meses de historia -> solo deben entrar los últimos 12 meses (excluyendo 2026-01 y 2026-02)
+        val tracker = RideStatusTrackerEntry(
+            canonicalKey = "big thunder mountain",
+            monthlyStartDate = "2026-01-01",
+            monthlyCutoffDate = "2027-02-28",
+            monthly12m = mapOf(
+                "2026-01" to MonthlyReliabilityEntry(operatingDays = 25, stops = 50, operatingMinutes = 10000, downMinutes = 5000),
+                "2026-02" to MonthlyReliabilityEntry(operatingDays = 25, stops = 50, operatingMinutes = 10000, downMinutes = 5000),
+                "2026-04" to MonthlyReliabilityEntry(operatingDays = 20, stops = 5, operatingMinutes = 10000, downMinutes = 400),
+                "2026-10" to MonthlyReliabilityEntry(operatingDays = 20, stops = 5, operatingMinutes = 10000, downMinutes = 400),
+                "2027-02" to MonthlyReliabilityEntry(operatingDays = 20, stops = 5, operatingMinutes = 10000, downMinutes = 400),
+            ),
+        )
+        val today = RideAvailabilitySummary(operatingMinutesToday = 0, unavailableMinutesToday = 0, interruptionCount = 0)
+
+        val result = computeLongTermReliability(
+            parkFanDowntime = parkFanDowntime,
+            trackerEntry = tracker,
+            todayAvailability = today,
+            todayDate = "2027-03-15",
+        )
+        assertNotNull(result)
+        assertEquals(LongTermReliabilitySource.OWN_TRACKER, result!!.source)
+        assertEquals(12, result.windowMonths)
+        assertEquals(60, result.operatingDays)
+        assertEquals(15, result.totalStops) // 2026-01 y 2026-02 ignorados
+        assertEquals(20, result.avgDownMinutesPerDay) // 1200 / 60
+        assertEquals(96, result.availabilityPercentage) // 30000 / 31200 = 96.15%
     }
 }

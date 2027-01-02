@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsTransit
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -67,7 +68,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -120,6 +120,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
@@ -143,6 +144,8 @@ import com.ljcf.queuehub.data.AttractionTrainInfo
 import com.ljcf.queuehub.data.BestVisitSlot
 import com.ljcf.queuehub.data.CurrentStopNotice
 import com.ljcf.queuehub.data.HourlyForecastPoint
+import com.ljcf.queuehub.data.LongTermReliabilitySource
+import com.ljcf.queuehub.data.LongTermReliabilitySummary
 import com.ljcf.queuehub.data.ParkFanAttractionStats
 import com.ljcf.queuehub.data.ParkScheduleDay
 import com.ljcf.queuehub.data.Reliability30dSummary
@@ -303,6 +306,7 @@ fun AttractionDetailBottomSheet(
                 currentLang = currentLang,
                 onCreateAlert = { onCreateAlert(ride) },
                 onViewOnMap = { onViewOnMap(ride) },
+                isParkOpen = isParkOpen,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = screenHeight * 0.88f)
@@ -347,6 +351,7 @@ internal fun AttractionDetailSheetContent(
     onCreateAlert: () -> Unit,
     onViewOnMap: () -> Unit,
     modifier: Modifier = Modifier,
+    isParkOpen: Boolean? = null,
     defaultSpecsExpanded: Boolean = false,
     initialHeaderCollapseFraction: Float = 0f,
 ) {
@@ -491,14 +496,21 @@ internal fun AttractionDetailSheetContent(
                         ) && bundle.availability.operatingSamplesCount == 0
                     val visibleForecastPoints = if (isInactiveAllDay) emptyList() else localForecastPoints
                     val resolvedReliability30d = bundle.mergedReliability30d
-                    val hasAvailabilityCard = bundle.availability.hasChartData() ||
+                    val resolvedLongTermReliability = bundle.longTermReliability
+                    val showAvailabilityCard = !bundle.isLoading ||
+                        bundle.availability.hasChartData() ||
                         visibleForecastPoints.isNotEmpty() ||
-                        (resolvedReliability30d?.hasMeaningfulData() == true)
-                    if (hasAvailabilityCard) {
+                        (resolvedReliability30d?.hasMeaningfulData() == true) ||
+                        (resolvedLongTermReliability?.hasMeaningfulData() == true)
+                    if (showAvailabilityCard) {
                         AvailabilityAndChartCard(
+                            rideTitle = cleanTitle,
+                            rideStatus = ride.status,
+                            isParkOpen = isParkOpen,
                             availability = bundle.availability,
                             forecastPoints = visibleForecastPoints,
                             reliability30d = resolvedReliability30d,
+                            longTermReliability = resolvedLongTermReliability,
                             currentLang = currentLang,
                         )
                     }
@@ -522,7 +534,7 @@ internal fun AttractionDetailSheetContent(
                     }
 
                     // 6. Estado vacío elegante (solo estado en vivo)
-                    if (!bundle.isLoading && !hasSpecsCard && !bundle.hasAnyExtraContent) {
+                    if (!bundle.isLoading && !hasSpecsCard && !showAvailabilityCard && !bundle.hasAnyExtraContent) {
                         EmptyAttractionInfoCard(currentLang = currentLang)
                     }
 
@@ -1769,16 +1781,16 @@ private fun mapForecastPointsToParkLocal(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AvailabilityAndChartCard(
+    rideTitle: String,
+    rideStatus: RideStatus,
+    isParkOpen: Boolean?,
     availability: RideAvailabilitySummary,
     forecastPoints: List<LocalForecastChartPoint>,
     reliability30d: Reliability30dSummary?,
+    longTermReliability: LongTermReliabilitySummary? = null,
     currentLang: AppLanguage,
 ) {
     val minSuffix = tr("NOTIF_MINUTES", currentLang).ifBlank { "min" }
-    val hasKpis = availability.minWaitToday != null ||
-        availability.avgWaitToday != null ||
-        availability.maxWaitToday != null ||
-        availability.availabilityPercentage != null
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1791,177 +1803,437 @@ private fun AvailabilityAndChartCard(
         )
 
         DetailSectionCard {
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = TextMuted, fontWeight = FontWeight.Medium)) {
+                        append(tr("RIDE_DETAIL_TODAY_KPI_SUBTITLE_PREFIX", currentLang))
+                        append(" · ")
+                    }
+                    withStyle(SpanStyle(color = TextPrimary, fontWeight = FontWeight.SemiBold)) {
+                        append(rideTitle)
+                    }
+                },
+                fontFamily = Outfit,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
 
-        if (hasKpis) {
+            val avgTrendSub = when (availability.trend) {
+                RideWaitTrend.UP -> tr("RIDE_DETAIL_TREND_UP", currentLang) to AmberWarn
+                RideWaitTrend.DOWN -> tr("RIDE_DETAIL_TREND_DOWN", currentLang) to GreenOk
+                RideWaitTrend.STABLE -> tr("RIDE_DETAIL_TREND_STABLE", currentLang) to TextSecondary.copy(alpha = 0.85f)
+                null -> null
+            }
+
+            val availPct = availability.availabilityPercentage
+            val availColor = when {
+                availPct == null -> TextMuted
+                availPct >= 90 -> GreenOk
+                availPct >= 70 -> AmberWarn
+                else -> RedDownText
+            }
+            val availStopsSub: Pair<String, Color>? = if (availPct != null) {
+                when (availability.interruptionCount) {
+                    0 -> tr("RIDE_DETAIL_KPI_NO_STOPS", currentLang) to TextSecondary.copy(alpha = 0.85f)
+                    1 -> tr("RIDE_DETAIL_KPI_ONE_STOP", currentLang) to AmberWarn
+                    else -> safeFormat(
+                        tr("RIDE_DETAIL_KPI_MULTI_STOPS", currentLang),
+                        availability.interruptionCount,
+                    ) to AmberWarn
+                }
+            } else {
+                null
+            }
+
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 KpiMiniTile(
                     label = tr("RIDE_DETAIL_MIN_TODAY", currentLang),
-                    value = availability.minWaitToday?.let { "$it $minSuffix" } ?: "—",
-                    subLabel = null,
-                    valueColor = GreenOk,
-                    modifier = Modifier.weight(1f),
+                    value = availability.minWaitToday?.let { "$it $minSuffix" } ?: "--",
+                    subLabel = availability.minWaitTimeToday,
+                    valueColor = if (availability.minWaitToday != null) GreenOk else TextMuted,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                 )
                 KpiMiniTile(
                     label = tr("RIDE_DETAIL_AVG_TODAY", currentLang),
-                    value = availability.avgWaitToday?.let { "$it $minSuffix" } ?: "—",
-                    subLabel = null,
-                    valueColor = GoldAccent,
-                    modifier = Modifier.weight(1f),
+                    value = availability.avgWaitToday?.let { "$it $minSuffix" } ?: "--",
+                    subLabel = avgTrendSub?.first,
+                    subLabelColor = avgTrendSub?.second ?: TextSecondary.copy(alpha = 0.85f),
+                    valueColor = if (availability.avgWaitToday != null) GoldAccent else TextMuted,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                 )
                 KpiMiniTile(
                     label = tr("RIDE_DETAIL_MAX_TODAY", currentLang),
-                    value = availability.maxWaitToday?.let { "$it $minSuffix" } ?: "—",
+                    value = availability.maxWaitToday?.let { "$it $minSuffix" } ?: "--",
                     subLabel = availability.maxWaitTimeToday,
-                    valueColor = AmberWarn,
-                    modifier = Modifier.weight(1f),
+                    valueColor = if (availability.maxWaitToday != null) AmberWarn else TextMuted,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                 )
-                val availPct = availability.availabilityPercentage
-                val availColor = when {
-                    availPct == null -> TextMuted
-                    availPct >= 90 -> GreenOk
-                    availPct >= 70 -> AmberWarn
-                    else -> RedDownText
-                }
                 KpiMiniTile(
                     label = tr("RIDE_DETAIL_AVAILABILITY_PCT", currentLang),
-                    value = availPct?.let { "$it%" } ?: "—",
-                    subLabel = null,
+                    value = availPct?.let { "$it%" } ?: "--",
+                    subLabel = availStopsSub?.first,
+                    subLabelColor = availStopsSub?.second ?: TextSecondary.copy(alpha = 0.85f),
                     valueColor = availColor,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
                 )
             }
-        }
 
-        if (availability.hasChartData() || forecastPoints.isNotEmpty()) {
-            RideWaitEvolutionChart(
-                samples = availability.samples,
-                intervals = availability.intervals,
-                forecastPoints = forecastPoints,
-                currentLang = currentLang,
-            )
+            if (availability.hasChartData() || forecastPoints.isNotEmpty()) {
+                RideWaitEvolutionChart(
+                    samples = availability.samples,
+                    intervals = availability.intervals,
+                    forecastPoints = forecastPoints,
+                    currentLang = currentLang,
+                )
 
-            // Leyenda compacta
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                if (availability.samples.any { it.waitTime != null }) {
-                    ChartLegendDot(color = GoldAccent, label = tr("RIDE_DETAIL_LEGEND_REAL", currentLang))
-                }
-                if (forecastPoints.isNotEmpty()) {
-                    ChartLegendDot(color = CyanAccent, label = tr("RIDE_DETAIL_LEGEND_FORECAST", currentLang), dashed = true)
-                }
-                if (availability.intervals.any { it.type == RideAvailabilityIssueType.CONFIRMED_DOWN }) {
-                    ChartLegendDot(color = RedDown, label = tr("RIDE_DETAIL_LEGEND_DOWN", currentLang))
-                }
-                if (availability.intervals.any { it.type == RideAvailabilityIssueType.TEMP_CLOSURE }) {
-                    ChartLegendDot(color = TempClosureCoral, label = tr("RIDE_DETAIL_LEGEND_TEMP_CLOSED", currentLang))
-                }
-            }
-        }
-
-        // Resumen de incidencias de hoy
-        if (availability.intervals.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                availability.intervals.forEach { interval ->
-                    val isDown = interval.type == RideAvailabilityIssueType.CONFIRMED_DOWN
-                    val badgeColor = if (isDown) RedDown else TempClosureCoral
-                    val label = tr(
-                        if (isDown) "RIDE_DETAIL_INCIDENT_CONFIRMED" else "RIDE_DETAIL_INCIDENT_TEMP_CLOSURE",
-                        currentLang,
-                    )
-                    val range = if (interval.isOngoing) {
-                        "${interval.startTime} (${tr("RIDE_DETAIL_ONGOING", currentLang)})"
-                    } else {
-                        "${interval.startTime}–${interval.endTime}"
+                // Leyenda compacta centrada horizontalmente
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (availability.samples.any { it.waitTime != null }) {
+                        ChartLegendDot(color = GoldAccent, label = tr("RIDE_DETAIL_LEGEND_REAL", currentLang))
                     }
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(badgeColor.copy(alpha = 0.14f))
-                            .border(1.dp, badgeColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
-                            .padding(horizontal = 9.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Box(
+                    if (forecastPoints.isNotEmpty()) {
+                        ChartLegendDot(color = CyanAccent, label = tr("RIDE_DETAIL_LEGEND_FORECAST", currentLang), dashed = true)
+                    }
+                    if (availability.intervals.any { it.type == RideAvailabilityIssueType.CONFIRMED_DOWN }) {
+                        ChartLegendDot(color = RedDown, label = tr("RIDE_DETAIL_LEGEND_DOWN", currentLang))
+                    }
+                    if (availability.intervals.any { it.type == RideAvailabilityIssueType.TEMP_CLOSURE }) {
+                        ChartLegendDot(color = TempClosureCoral, label = tr("RIDE_DETAIL_LEGEND_TEMP_CLOSED", currentLang))
+                    }
+                }
+            } else {
+                EmptyRideEvolutionChart(
+                    rideStatus = rideStatus,
+                    isParkOpen = isParkOpen,
+                    currentLang = currentLang,
+                )
+            }
+
+            // Resumen de incidencias de hoy
+            if (availability.intervals.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    availability.intervals.forEach { interval ->
+                        val isDown = interval.type == RideAvailabilityIssueType.CONFIRMED_DOWN
+                        val badgeColor = if (isDown) RedDown else TempClosureCoral
+                        val label = tr(
+                            if (isDown) "RIDE_DETAIL_INCIDENT_CONFIRMED" else "RIDE_DETAIL_INCIDENT_TEMP_CLOSURE",
+                            currentLang,
+                        )
+                        val range = if (interval.isOngoing) {
+                            "${interval.startTime} (${tr("RIDE_DETAIL_ONGOING", currentLang)})"
+                        } else {
+                            "${interval.startTime}–${interval.endTime}"
+                        }
+                        Row(
                             modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(badgeColor),
-                        )
-                        val approxPrefix = if (interval.isDurationApproximate) "~" else ""
-                        Text(
-                            text = "$label · $range ($approxPrefix${formatDurationShort(interval.estimatedMinutes)})",
-                            fontFamily = Outfit,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 11.5.sp,
-                            color = TextPrimary,
-                        )
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(badgeColor.copy(alpha = 0.14f))
+                                .border(1.dp, badgeColor.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(badgeColor),
+                            )
+                            val approxPrefix = if (interval.isDurationApproximate) "~" else ""
+                            Text(
+                                text = "$label · $range ($approxPrefix${formatDurationShort(interval.estimatedMinutes)})",
+                                fontFamily = Outfit,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 11.5.sp,
+                                color = TextPrimary,
+                            )
+                        }
+                    }
+                }
+            } else if (availability.operatingSamplesCount > 0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = GreenOk,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        text = tr("RIDE_DETAIL_NO_INCIDENTS_TODAY", currentLang),
+                        fontFamily = Outfit,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        color = TextSecondary,
+                    )
+                }
+            }
+
+            // Fiabilidad 30 días (fusión Queue Hub + park.fan), duración media por parada
+            // e histórico de largo plazo (híbrido: propios 2-12m / park.fan 90d)
+            val hasReliability30d = reliability30d != null && reliability30d.hasMeaningfulData()
+            val hasLongTermReliability = longTermReliability != null && longTermReliability.hasMeaningfulData()
+            if (hasReliability30d || hasLongTermReliability) {
+                QueueHubSectionHeaderDivider()
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (hasReliability30d) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Info,
+                                contentDescription = null,
+                                tint = TextMuted,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(14.dp),
+                            )
+                            val reliabilityText = reliability30d.availabilityPercentage?.let { pct ->
+                                safeFormat(
+                                    tr("RIDE_DETAIL_RELIABILITY_30D_WITH_AVAIL", currentLang),
+                                    reliability30d.windowDays,
+                                    reliability30d.totalDownCount,
+                                    pct,
+                                )
+                            } ?: safeFormat(
+                                tr("RIDE_DETAIL_RELIABILITY_30D", currentLang),
+                                reliability30d.windowDays,
+                                reliability30d.totalDownCount,
+                            )
+                            val (prefix30d, body30d) = splitLabelPrefix(reliabilityText)
+                            ReliabilityFooterLabelledText(prefix = prefix30d, body = body30d)
+                        }
+
+                        reliability30d.avgDownDurationMinutes?.let { avgMin ->
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccessTime,
+                                    contentDescription = null,
+                                    tint = AmberWarn,
+                                    modifier = Modifier
+                                        .padding(top = 1.dp)
+                                        .size(14.dp),
+                                )
+                                val avgText = safeFormat(
+                                    tr("RIDE_DETAIL_AVG_DOWN_DURATION", currentLang),
+                                    formatDurationShort(avgMin),
+                                )
+                                val (prefixAvg, bodyAvg) = splitLabelPrefix(avgText)
+                                ReliabilityFooterLabelledText(prefix = prefixAvg, body = bodyAvg)
+                            }
+                        }
+                    }
+
+                    if (hasLongTermReliability) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = null,
+                                tint = CyanAccent,
+                                modifier = Modifier
+                                    .padding(top = 1.dp)
+                                    .size(14.dp),
+                            )
+                            val (longTermPrefix, longTermBody) = when (longTermReliability.source) {
+                                LongTermReliabilitySource.OWN_TRACKER -> {
+                                    val months = (longTermReliability.windowMonths ?: 2).coerceIn(2, 12)
+                                    val prefix = safeFormat(
+                                        tr("RIDE_DETAIL_LONG_TERM_MONTHS_PREFIX", currentLang),
+                                        months,
+                                    )
+                                    val avgPerDay = formatDailyDowntimeShort(
+                                        longTermReliability.avgDownMinutesPerDay ?: 0,
+                                    )
+                                    val body = longTermReliability.availabilityPercentage?.let { pct ->
+                                        safeFormat(
+                                            tr("RIDE_DETAIL_LONG_TERM_OWN_METRICS", currentLang),
+                                            avgPerDay,
+                                            pct,
+                                            longTermReliability.totalStops,
+                                        )
+                                    } ?: safeFormat(
+                                        tr("RIDE_DETAIL_LONG_TERM_OWN_METRICS_NO_AVAIL", currentLang),
+                                        avgPerDay,
+                                        longTermReliability.totalStops,
+                                    )
+                                    prefix to body
+                                }
+
+                                LongTermReliabilitySource.PARK_FAN_90D -> {
+                                    val days = (longTermReliability.windowDays ?: 90).coerceAtLeast(1)
+                                    val prefix = safeFormat(
+                                        tr("RIDE_DETAIL_LONG_TERM_DAYS_PREFIX", currentLang),
+                                        days,
+                                    )
+                                    val pct = longTermReliability.availabilityPercentage ?: 100
+                                    val body = longTermReliability.medianDownMinutes?.let { medMin ->
+                                        safeFormat(
+                                            tr("RIDE_DETAIL_LONG_TERM_PF_METRICS_MEDIAN", currentLang),
+                                            pct,
+                                            longTermReliability.totalStops,
+                                            formatDurationShort(medMin).replace(" ", "\u00A0"),
+                                        )
+                                    } ?: safeFormat(
+                                        tr("RIDE_DETAIL_LONG_TERM_PF_METRICS", currentLang),
+                                        pct,
+                                        longTermReliability.totalStops,
+                                    )
+                                    prefix to body
+                                }
+                            }
+                            ReliabilityFooterLabelledText(prefix = longTermPrefix, body = longTermBody)
+                        }
                     }
                 }
             }
-        } else if (availability.samples.isNotEmpty()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.CheckCircle,
-                    contentDescription = null,
-                    tint = GreenOk,
-                    modifier = Modifier.size(15.dp),
-                )
-                Text(
-                    text = tr("RIDE_DETAIL_NO_INCIDENTS_TODAY", currentLang),
-                    fontFamily = Outfit,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
+        }
+    }
+}
+
+@Composable
+private fun ReliabilityFooterLabelledText(
+    prefix: String,
+    body: String,
+) {
+    Text(
+        text = buildAnnotatedString {
+            if (prefix.isNotEmpty()) {
+                withStyle(
+                    SpanStyle(
+                        color = TextPrimary.copy(alpha = 0.92f),
+                        fontWeight = FontWeight.Medium,
+                    ),
+                ) {
+                    append(prefix)
+                }
+                if (body.isNotEmpty()) append(" ")
+            }
+            withStyle(
+                SpanStyle(
                     color = TextSecondary,
+                    fontWeight = FontWeight.Normal,
+                ),
+            ) {
+                append(body)
+            }
+        },
+        fontFamily = Outfit,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+    )
+}
+
+private fun splitLabelPrefix(text: String): Pair<String, String> {
+    val colonIdx = text.indexOf(':')
+    if (colonIdx <= 0) return "" to text
+    return text.substring(0, colonIdx + 1) to text.substring(colonIdx + 1).trimStart()
+}
+
+@Composable
+private fun EmptyRideEvolutionChart(
+    rideStatus: RideStatus,
+    isParkOpen: Boolean?,
+    currentLang: AppLanguage,
+) {
+    val (reasonKey, icon, tint) = when (rideStatus) {
+        RideStatus.NOT_OPERATING -> Triple("RIDE_DETAIL_CHART_EMPTY_NOT_OPERATING", Icons.Rounded.Schedule, SlateClosed)
+        RideStatus.CLOSED_TODAY -> Triple("RIDE_DETAIL_CHART_EMPTY_CLOSED_TODAY", Icons.Rounded.Schedule, SlateClosed)
+        RideStatus.REFURBISHMENT -> Triple("RIDE_DETAIL_CHART_EMPTY_REFURBISHMENT", Icons.Rounded.Build, AmberWarn)
+        RideStatus.DOWN -> Triple("RIDE_DETAIL_CHART_EMPTY_DOWN", Icons.Rounded.WarningAmber, RedDown)
+        RideStatus.CLOSED -> if (isParkOpen == false) {
+            Triple("RIDE_DETAIL_CHART_EMPTY_PARK_CLOSED", Icons.Rounded.Schedule, SlateClosed)
+        } else {
+            Triple("RIDE_DETAIL_CHART_EMPTY_NOT_OPENED_YET", Icons.Rounded.Schedule, SlateClosed)
+        }
+        else -> Triple("RIDE_DETAIL_CHART_EMPTY_GENERIC", Icons.AutoMirrored.Rounded.ShowChart, TextMuted)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(166.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0xFF151829))
+            .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 14.dp, vertical = 18.dp),
+        ) {
+            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f), 0f)
+            listOf(0f, 0.5f, 1f).forEach { frac ->
+                val y = size.height * frac
+                drawLine(
+                    color = Color.White.copy(alpha = 0.06f),
+                    start = Offset(0f, y),
+                    end = Offset(size.width, y),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = dashEffect,
                 )
             }
         }
 
-        // Fiabilidad 30 días (fusión Queue Hub + park.fan)
-        if (reliability30d != null && reliability30d.hasMeaningfulData()) {
-            HorizontalDivider(color = CardBorderColor)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Column(
+            modifier = Modifier.padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(tint.copy(alpha = 0.14f))
+                    .border(1.dp, tint.copy(alpha = 0.30f), CircleShape),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.Info,
+                    imageVector = icon,
                     contentDescription = null,
-                    tint = TextMuted,
-                    modifier = Modifier.size(14.dp),
-                )
-                val reliabilityText = reliability30d.availabilityPercentage?.let { pct ->
-                    safeFormat(
-                        tr("RIDE_DETAIL_RELIABILITY_30D_WITH_AVAIL", currentLang),
-                        reliability30d.windowDays,
-                        reliability30d.totalDownCount,
-                        pct,
-                    )
-                } ?: safeFormat(
-                    tr("RIDE_DETAIL_RELIABILITY_30D", currentLang),
-                    reliability30d.windowDays,
-                    reliability30d.totalDownCount,
-                )
-                Text(
-                    text = reliabilityText,
-                    fontFamily = Outfit,
-                    fontWeight = FontWeight.Normal,
-                    fontSize = 12.sp,
-                    color = TextSecondary,
+                    tint = tint,
+                    modifier = Modifier.size(18.dp),
                 )
             }
-        }
+            Text(
+                text = tr(reasonKey, currentLang),
+                fontFamily = Outfit,
+                fontWeight = FontWeight.Medium,
+                fontSize = 12.5.sp,
+                lineHeight = 17.sp,
+                color = TextSecondary,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -1973,14 +2245,15 @@ private fun KpiMiniTile(
     subLabel: String?,
     valueColor: Color,
     modifier: Modifier = Modifier,
+    subLabelColor: Color = TextSecondary.copy(alpha = 0.85f),
 ) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(11.dp))
             .background(CardSubtleBgColor)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
+            .padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {
         Text(
             text = label,
@@ -2004,9 +2277,10 @@ private fun KpiMiniTile(
                 text = subLabel,
                 fontFamily = Outfit,
                 fontWeight = FontWeight.Normal,
-                fontSize = 10.sp,
-                color = TextSecondary,
+                fontSize = 9.5.sp,
+                color = subLabelColor,
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -2146,247 +2420,288 @@ private fun RideWaitEvolutionChart(
             )
         }
 
-        val spanMin = (maxMinute - minMinute).coerceAtLeast(60).toFloat()
+        val spanInt = (maxMinute - minMinute).coerceAtLeast(60)
+        val spanMin = spanInt.toFloat()
         val midWait = maxWait / 2
+        val midMinute = (minMinute + maxMinute) / 2
 
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(152.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color(0xFF151829))
-                .padding(start = 8.dp, end = 10.dp, top = 12.dp, bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                .border(1.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp))
+                .padding(start = 8.dp, end = 10.dp, top = 12.dp, bottom = 8.dp),
         ) {
-            // Etiquetas del eje Y (0, mitad, máx) dentro de su propia columna sin desbordar
-            Column(
+            Row(
                 modifier = Modifier
-                    .width(30.dp)
-                    .fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.End,
+                    .fillMaxWidth()
+                    .height(136.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    text = "${maxWait}m",
-                    fontFamily = Outfit,
-                    fontSize = 10.sp,
-                    color = TextMuted,
-                    maxLines = 1,
-                )
-                Text(
-                    text = "${midWait}m",
-                    fontFamily = Outfit,
-                    fontSize = 10.sp,
-                    color = TextMuted,
-                    maxLines = 1,
-                )
-                Text(
-                    text = "0m",
-                    fontFamily = Outfit,
-                    fontSize = 10.sp,
-                    color = TextMuted,
-                    maxLines = 1,
-                )
-            }
+                // Etiquetas del eje Y (0, mitad, máx) dentro de su propia columna sin desbordar
+                Column(
+                    modifier = Modifier
+                        .width(30.dp)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    Text(
+                        text = "${maxWait}m",
+                        fontFamily = Outfit,
+                        fontSize = 10.sp,
+                        color = TextMuted,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "${midWait}m",
+                        fontFamily = Outfit,
+                        fontSize = 10.sp,
+                        color = TextMuted,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = "0m",
+                        fontFamily = Outfit,
+                        fontSize = 10.sp,
+                        color = TextMuted,
+                        maxLines = 1,
+                    )
+                }
 
-            Canvas(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxSize()
-                    .pointerInput(minMinute, maxMinute) {
-                        detectTapGestures { offset ->
-                            val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                            selectedMinute = minMinute + (ratio * spanMin).roundToInt()
-                        }
-                    }
-                    .pointerInput(minMinute, maxMinute) {
-                        detectHorizontalDragGestures(
-                            onHorizontalDrag = { change, _ ->
-                                val ratio = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .pointerInput(minMinute, maxMinute) {
+                            detectTapGestures { offset ->
+                                val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                                 selectedMinute = minMinute + (ratio * spanMin).roundToInt()
-                            },
-                        )
-                    },
-            ) {
-                val w = size.width
-                val h = size.height
-                if (w <= 0f || h <= 0f) return@Canvas
-
-                fun xFor(minute: Int): Float = ((minute - minMinute) / spanMin).coerceIn(0f, 1f) * w
-                fun yFor(wait: Int): Float = h - (wait.coerceIn(0, maxWait) / maxWait.toFloat()) * h
-
-                // 1. Líneas guía horizontales
-                listOf(0f, 0.5f, 1f).forEach { frac ->
-                    val y = h * frac
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.08f),
-                        start = Offset(0f, y),
-                        end = Offset(w, y),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                }
-
-                // 2. Bandas verticales de disponibilidad (Parada = rojo, Cierre temporal = naranja coral)
-                parsedIntervals.forEach { (startMin, endMin, interval) ->
-                    val x1 = xFor(startMin)
-                    val x2 = maxOf(xFor(endMin), x1 + 6.dp.toPx()).coerceAtMost(w)
-                    val bandColor = if (interval.type == RideAvailabilityIssueType.CONFIRMED_DOWN) {
-                        RedDown
-                    } else {
-                        TempClosureCoral
-                    }
-                    drawRect(
-                        color = bandColor.copy(alpha = 0.24f),
-                        topLeft = Offset(x1, 0f),
-                        size = Size(x2 - x1, h),
-                    )
-                    drawRect(
-                        color = bandColor.copy(alpha = 0.90f),
-                        topLeft = Offset(x1, 0f),
-                        size = Size(x2 - x1, 3.dp.toPx()),
-                    )
-                }
-
-                // 3. Curva de previsión (discontinua cian)
-                if (forecastPoints.size >= 2) {
-                    val fcPath = Path()
-                    forecastPoints.forEachIndexed { idx, pt ->
-                        val x = xFor(pt.minutesOfDay)
-                        val y = yFor(pt.waitMinutes)
-                        if (idx == 0) fcPath.moveTo(x, y) else fcPath.lineTo(x, y)
-                    }
-                    drawPath(
-                        path = fcPath,
-                        color = CyanAccent.copy(alpha = 0.78f),
-                        style = Stroke(
-                            width = 2.dp.toPx(),
-                            cap = StrokeCap.Round,
-                            join = StrokeJoin.Round,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
-                        ),
-                    )
-                }
-
-                // 4. Curva real (segmentada por bloques operativos, sin inventar datos sobre paradas)
-                val segments = mutableListOf<MutableList<Offset>>()
-                var currentSegment = mutableListOf<Offset>()
-                parsedSamples.forEach { (minute, sample) ->
-                    if (sample.status == RideSampleStatus.OPERATING && sample.waitTime != null) {
-                        currentSegment.add(Offset(xFor(minute), yFor(sample.waitTime)))
-                    } else if (currentSegment.isNotEmpty()) {
-                        segments.add(currentSegment)
-                        currentSegment = mutableListOf()
-                    }
-                }
-                if (currentSegment.isNotEmpty()) {
-                    segments.add(currentSegment)
-                }
-
-                segments.forEach { seg ->
-                    if (seg.size == 1) {
-                        drawCircle(
-                            color = GoldAccent,
-                            radius = 3.5.dp.toPx(),
-                            center = seg.first(),
-                        )
-                    } else {
-                        val linePath = Path().apply {
-                            moveTo(seg.first().x, seg.first().y)
-                            for (i in 1 until seg.size) {
-                                lineTo(seg[i].x, seg[i].y)
                             }
                         }
-                        val fillPath = Path().apply {
-                            addPath(linePath)
-                            lineTo(seg.last().x, h)
-                            lineTo(seg.first().x, h)
-                            close()
+                        .pointerInput(minMinute, maxMinute) {
+                            detectHorizontalDragGestures(
+                                onHorizontalDrag = { change, _ ->
+                                    val ratio = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    selectedMinute = minMinute + (ratio * spanMin).roundToInt()
+                                },
+                            )
+                        },
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 0f || h <= 0f) return@Canvas
+
+                    fun xFor(minute: Int): Float = ((minute - minMinute) / spanMin).coerceIn(0f, 1f) * w
+                    fun yFor(wait: Int): Float = h - (wait.coerceIn(0, maxWait) / maxWait.toFloat()) * h
+
+                    // 1. Líneas guía horizontales (superior y media)
+                    listOf(0f, 0.5f).forEach { frac ->
+                        val y = h * frac
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.07f),
+                            start = Offset(0f, y),
+                            end = Offset(w, y),
+                            strokeWidth = 1.dp.toPx(),
+                        )
+                    }
+
+                    // 2. Bandas verticales de disponibilidad (Parada = rojo, Cierre temporal = naranja coral)
+                    parsedIntervals.forEach { (startMin, endMin, interval) ->
+                        val x1 = xFor(startMin)
+                        val x2 = maxOf(xFor(endMin), x1 + 6.dp.toPx()).coerceAtMost(w)
+                        val bandColor = if (interval.type == RideAvailabilityIssueType.CONFIRMED_DOWN) {
+                            RedDown
+                        } else {
+                            TempClosureCoral
+                        }
+                        drawRect(
+                            color = bandColor.copy(alpha = 0.24f),
+                            topLeft = Offset(x1, 0f),
+                            size = Size(x2 - x1, h),
+                        )
+                        drawRect(
+                            color = bandColor.copy(alpha = 0.90f),
+                            topLeft = Offset(x1, 0f),
+                            size = Size(x2 - x1, 3.dp.toPx()),
+                        )
+                    }
+
+                    // 3. Curva de previsión (discontinua cian)
+                    if (forecastPoints.size >= 2) {
+                        val fcPath = Path()
+                        forecastPoints.forEachIndexed { idx, pt ->
+                            val x = xFor(pt.minutesOfDay)
+                            val y = yFor(pt.waitMinutes)
+                            if (idx == 0) fcPath.moveTo(x, y) else fcPath.lineTo(x, y)
                         }
                         drawPath(
-                            path = fillPath,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(GoldAccent.copy(alpha = 0.24f), Color.Transparent),
-                            ),
-                        )
-                        drawPath(
-                            path = linePath,
-                            color = GoldAccent,
+                            path = fcPath,
+                            color = CyanAccent.copy(alpha = 0.78f),
                             style = Stroke(
-                                width = 2.5.dp.toPx(),
+                                width = 2.dp.toPx(),
                                 cap = StrokeCap.Round,
                                 join = StrokeJoin.Round,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f),
                             ),
                         )
-                        seg.forEach { pt ->
-                            drawCircle(
-                                color = GoldAccent,
-                                radius = 2.5.dp.toPx(),
-                                center = pt,
-                            )
+                    }
+
+                    // 4. Curva real (segmentada por bloques operativos, sin inventar datos sobre paradas)
+                    val segments = mutableListOf<MutableList<Offset>>()
+                    var currentSegment = mutableListOf<Offset>()
+                    parsedSamples.forEach { (minute, sample) ->
+                        if (sample.status == RideSampleStatus.OPERATING && sample.waitTime != null) {
+                            currentSegment.add(Offset(xFor(minute), yFor(sample.waitTime)))
+                        } else if (currentSegment.isNotEmpty()) {
+                            segments.add(currentSegment)
+                            currentSegment = mutableListOf()
                         }
                     }
-                }
+                    if (currentSegment.isNotEmpty()) {
+                        segments.add(currentSegment)
+                    }
 
-                // Destacar con un halo suave el punto actual en tiempo real si la atracción está operativa
-                val liveOperatingPoint = parsedSamples.lastOrNull()?.takeIf {
-                    it.second.isLocalOrLive &&
-                        it.second.status == RideSampleStatus.OPERATING &&
-                        it.second.waitTime != null
-                }
-                if (liveOperatingPoint != null) {
-                    val liveOffset = Offset(xFor(liveOperatingPoint.first), yFor(liveOperatingPoint.second.waitTime!!))
-                    drawCircle(
-                        color = GoldAccent.copy(alpha = 0.28f),
-                        radius = 6.dp.toPx(),
-                        center = liveOffset,
-                    )
-                    drawCircle(
-                        color = GoldAccent,
-                        radius = 3.2.dp.toPx(),
-                        center = liveOffset,
-                    )
-                }
+                    segments.forEach { seg ->
+                        if (seg.size == 1) {
+                            drawCircle(
+                                color = GoldAccent,
+                                radius = 3.5.dp.toPx(),
+                                center = seg.first(),
+                            )
+                        } else {
+                            val linePath = Path().apply {
+                                moveTo(seg.first().x, seg.first().y)
+                                for (i in 1 until seg.size) {
+                                    lineTo(seg[i].x, seg[i].y)
+                                }
+                            }
+                            val fillPath = Path().apply {
+                                addPath(linePath)
+                                lineTo(seg.last().x, h)
+                                lineTo(seg.first().x, h)
+                                close()
+                            }
+                            drawPath(
+                                path = fillPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(GoldAccent.copy(alpha = 0.24f), Color.Transparent),
+                                ),
+                            )
+                            drawPath(
+                                path = linePath,
+                                color = GoldAccent,
+                                style = Stroke(
+                                    width = 2.5.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round,
+                                ),
+                            )
+                            seg.forEach { pt ->
+                                drawCircle(
+                                    color = GoldAccent,
+                                    radius = 2.5.dp.toPx(),
+                                    center = pt,
+                                )
+                            }
+                        }
+                    }
 
-                // 5. Línea de cursor seleccionado
-                selectedMinute?.let { sel ->
-                    val sx = xFor(sel)
+                    // Destacar con un halo suave el punto actual en tiempo real si la atracción está operativa
+                    val liveOperatingPoint = parsedSamples.lastOrNull()?.takeIf {
+                        it.second.isLocalOrLive &&
+                            it.second.status == RideSampleStatus.OPERATING &&
+                            it.second.waitTime != null
+                    }
+                    if (liveOperatingPoint != null) {
+                        val liveOffset = Offset(xFor(liveOperatingPoint.first), yFor(liveOperatingPoint.second.waitTime!!))
+                        drawCircle(
+                            color = GoldAccent.copy(alpha = 0.28f),
+                            radius = 6.dp.toPx(),
+                            center = liveOffset,
+                        )
+                        drawCircle(
+                            color = GoldAccent,
+                            radius = 3.2.dp.toPx(),
+                            center = liveOffset,
+                        )
+                    }
+
+                    // 5. Línea base del eje X y rayitas jerárquicas de segmentos de tiempo
                     drawLine(
-                        color = Color.White.copy(alpha = 0.45f),
-                        start = Offset(sx, 0f),
-                        end = Offset(sx, h),
+                        color = Color.White.copy(alpha = 0.16f),
+                        start = Offset(0f, h),
+                        end = Offset(w, h),
                         strokeWidth = 1.dp.toPx(),
-                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f),
                     )
+                    val (minorStep, majorStep) = when {
+                        spanInt <= 240 -> 15 to 60
+                        spanInt <= 780 -> 30 to 60
+                        else -> 60 to 120
+                    }
+                    val majorTickH = 5.dp.toPx()
+                    val minorTickH = 2.5.dp.toPx()
+                    val tickStroke = 1.dp.toPx()
+                    var tickMinute = minMinute
+                    while (tickMinute <= maxMinute) {
+                        val tx = xFor(tickMinute)
+                        val isMajor = (tickMinute % majorStep) == 0
+                        drawLine(
+                            color = Color.White.copy(alpha = if (isMajor) 0.34f else 0.18f),
+                            start = Offset(tx, h),
+                            end = Offset(tx, h - if (isMajor) majorTickH else minorTickH),
+                            strokeWidth = tickStroke,
+                        )
+                        tickMinute += minorStep
+                    }
+
+                    // 6. Línea de cursor seleccionado
+                    selectedMinute?.let { sel ->
+                        val sx = xFor(sel)
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.45f),
+                            start = Offset(sx, 0f),
+                            end = Offset(sx, h),
+                            strokeWidth = 1.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f),
+                        )
+                    }
                 }
             }
-        }
 
-        // Etiquetas eje X (inicio, centro, fin)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 42.dp, end = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            val midMinute = (minMinute + maxMinute) / 2
-            Text(
-                text = formatMinutesToHHmm(minMinute),
-                fontFamily = Outfit,
-                fontSize = 10.5.sp,
-                color = TextMuted,
-            )
-            Text(
-                text = formatMinutesToHHmm(midMinute),
-                fontFamily = Outfit,
-                fontSize = 10.5.sp,
-                color = TextMuted,
-            )
-            Text(
-                text = formatMinutesToHHmm(maxMinute),
-                fontFamily = Outfit,
-                fontSize = 10.5.sp,
-                color = TextMuted,
-            )
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Etiquetas eje X (inicio, centro, fin) integradas dentro del rectángulo de la gráfica
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 36.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = formatMinutesToHHmm(minMinute),
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.sp,
+                    color = Color.White.copy(alpha = 0.62f),
+                )
+                Text(
+                    text = formatMinutesToHHmm(midMinute),
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.sp,
+                    color = Color.White.copy(alpha = 0.62f),
+                )
+                Text(
+                    text = formatMinutesToHHmm(maxMinute),
+                    fontFamily = Outfit,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 10.sp,
+                    color = Color.White.copy(alpha = 0.62f),
+                )
+            }
         }
     }
 }
@@ -2395,7 +2710,6 @@ private fun RideWaitEvolutionChart(
 // 5. CUÁNDO SUBIR HOY (park.fan)
 // =========================================================================
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WhenToRideCard(
     stats: ParkFanAttractionStats,
@@ -2461,7 +2775,7 @@ private fun WhenToRideCard(
 
         DetailSectionCard {
 
-        // Mejores horas hoy (oculto si la atracción está no operativa / cerrada todo el día)
+        // Mejores momentos para subir hoy (oculto si la atracción está no operativa / cerrada todo el día)
         if (!hideTodayTips && stats.bestVisitTimes.isNotEmpty()) {
             Text(
                 text = tr("RIDE_DETAIL_BEST_TIMES", currentLang),
@@ -2470,9 +2784,11 @@ private fun WhenToRideCard(
                 fontSize = 12.sp,
                 color = TextMuted,
             )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 stats.bestVisitTimes.take(4).forEach { slot ->
                     val localTime = parseIsoToLocalDateTime(slot.timeUtc, parkTimeZoneId)?.second
@@ -2485,12 +2801,14 @@ private fun WhenToRideCard(
                     )
                     Column(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(11.dp))
                             .background(accent.copy(alpha = 0.12f))
-                            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(11.dp))
+                            .padding(horizontal = 6.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
                     ) {
                         Text(
                             text = localTime,
@@ -2498,13 +2816,24 @@ private fun WhenToRideCard(
                             fontWeight = FontWeight.Bold,
                             fontSize = 13.5.sp,
                             color = TextPrimary,
+                            maxLines = 1,
                         )
                         Text(
-                            text = "~${slot.predictedWaitTime} $minSuffix · $badge",
+                            text = "~${slot.predictedWaitTime} $minSuffix",
                             fontFamily = Outfit,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                             fontSize = 11.sp,
                             color = accent,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = badge,
+                            fontFamily = Outfit,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 9.5.sp,
+                            color = accent.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
@@ -2532,8 +2861,15 @@ private fun WhenToRideCard(
 
         // Esperas típicas (entre semana vs fin de semana vs pico anual)
         val typical = stats.typicalWaits
+        val hasTipsAbove = (!hideTodayTips && stats.bestVisitTimes.isNotEmpty()) ||
+            (ropeDrop != null && (
+                (ropeDrop.worth && (ropeDrop.savings ?: 0) > 0) ||
+                    (ropeDrop.endOfDayWorth && (ropeDrop.endOfDaySavings ?: 0) > 0)
+                ))
         if (typical != null && typical.hasAnyValue()) {
-            HorizontalDivider(color = CardBorderColor)
+            if (hasTipsAbove) {
+                QueueHubSectionHeaderDivider()
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2650,7 +2986,9 @@ private fun DynamicAttributionFooter(
                 add(label to "https://commons.wikimedia.org")
             }
             val pf = bundle.parkFanStats
-            if (pf != null && (pf.hourlyForecast.isNotEmpty() || pf.hasRecommendations() || pf.reliability30d?.hasMeaningfulData() == true)) {
+            val parkFanLongTermShown = bundle.longTermReliability?.source == LongTermReliabilitySource.PARK_FAN_90D &&
+                bundle.longTermReliability.hasMeaningfulData()
+            if (pf != null && (pf.hourlyForecast.isNotEmpty() || pf.hasRecommendations() || pf.reliability30d?.hasMeaningfulData() == true || parkFanLongTermShown)) {
                 add("Park.fan" to "https://park.fan")
             }
             if (bundle.googleRating != null) {
@@ -2751,6 +3089,14 @@ private fun formatDurationShort(minutes: Int): String {
     val h = safe / 60
     val m = safe % 60
     return if (m == 0) "${h}h" else "${h}h ${m}m"
+}
+
+private fun formatDailyDowntimeShort(minutes: Int): String {
+    val safe = minutes.coerceAtLeast(0)
+    if (safe < 60) return "$safe\u00A0min"
+    val h = safe / 60
+    val m = safe % 60
+    return if (m == 0) "${h}h" else "${h}h\u00A0${m}m"
 }
 
 private fun formatMinutesToHHmm(totalMinutes: Int): String {
@@ -2890,6 +3236,7 @@ private fun PreviewAttractionDetailFull() {
                 RideDailySample("15:00", 45, RideSampleStatus.OPERATING),
             ),
             minWaitToday = 20,
+            minWaitTimeToday = "12:00",
             avgWaitToday = 44,
             maxWaitToday = 60,
             maxWaitTimeToday = "14:00",
