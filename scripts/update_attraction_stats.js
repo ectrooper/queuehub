@@ -4,6 +4,7 @@ const admin = require('firebase-admin');
 // Argumentos CLI:
 //   --region=eu1a|eu1b|eu2a|eu2b|us1|us2|eu1|eu2|us|eu|all
 //   --park=warner,portaventura   Filtra uno o varios parques por park.id
+//   --days=30|365                Días de histórico solicitados a park.fan (defecto: 30, máx: 365)
 //   --only-open                  Solo procesa parques con status OPERATING en park.fan
 //   --dry-run                    Simula sin escribir en Firestore
 //   --verbose                    Imprime detalle de endpoints y una muestra JSON
@@ -12,6 +13,13 @@ const args = process.argv.slice(2);
 const DRY_RUN = args.includes('--dry-run');
 const ONLY_OPEN = args.includes('--only-open');
 const VERBOSE = args.includes('--verbose');
+
+const HISTORY_DAYS = (() => {
+    const arg = args.find(a => a.startsWith('--days='));
+    if (!arg) return 30;
+    const parsed = parseInt(arg.slice('--days='.length).trim(), 10);
+    return Number.isFinite(parsed) && parsed >= 1 ? Math.min(parsed, 365) : 30;
+})();
 
 const REGION_FILTER = (() => {
     const arg = args.find(a => a.startsWith('--region='));
@@ -482,29 +490,129 @@ function compactTypicalWaits(tw) {
     });
 }
 
-function aggregateHistory30d(historyList) {
+function parseIsoDateUtcMs(dateStr) {
+    if (typeof dateStr !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+    const ms = Date.parse(`${dateStr}T00:00:00Z`);
+    return Number.isNaN(ms) ? null : ms;
+}
+
+function aggregateHistoryWindow(historyList, maxWindowDays) {
     if (!Array.isArray(historyList) || historyList.length === 0) return null;
+
+    const validDays = historyList.filter(day => day && typeof day === 'object');
+    if (validDays.length === 0) return null;
+
+    const datedDays = validDays
+        .map(day => ({ day, ms: parseIsoDateUtcMs(day.date) }))
+        .filter(item => item.ms !== null)
+        .sort((a, b) => a.ms - b.ms);
+
+    let windowDaysList;
+    let firstDate = null;
+    let lastDate = null;
+    if (datedDays.length > 0) {
+        const newestMs = datedDays[datedDays.length - 1].ms;
+        const maxDiffMs = (maxWindowDays - 1) * 24 * 60 * 60 * 1000;
+        const filtered = datedDays.filter(item => newestMs - item.ms >= 0 && newestMs - item.ms <= maxDiffMs);
+        windowDaysList = filtered.map(item => item.day);
+        if (filtered.length > 0) {
+            firstDate = filtered[0].day.date;
+            lastDate = filtered[filtered.length - 1].day.date;
+        }
+    } else {
+        windowDaysList = validDays.slice(-maxWindowDays);
+    }
+
     let daysTracked = 0;
     let operatingDays = 0;
-    let totalDownCount = 0;
+    let outageCountDays = 0;
+    let totalOutageCount = 0;
+    let outageMinutesDays = 0;
+    let totalOutageMinutes = 0;
+    let legacyDownCount = 0;
 
-    for (const day of historyList) {
-        if (!day || typeof day !== 'object') continue;
+    for (const day of windowDaysList) {
         daysTracked++;
         const util = String(day.utilization || '').trim().toLowerCase();
         const hasHourlySamples = Array.isArray(day.hourlyP90) && day.hourlyP90.length > 0;
-        const operated = (util && util !== 'closed' && util !== 'unknown' && util !== 'refurbishment') || hasHourlySamples;
+        const operated =
+            (util && util !== 'closed' && util !== 'unknown' && util !== 'refurbishment') ||
+            hasHourlySamples ||
+            Boolean(day.withoutWait);
         if (operated) operatingDays++;
+
+        const outageCount = toIntOrNull(day.outageCount);
+        if (outageCount !== null) {
+            outageCountDays++;
+            if (outageCount > 0) totalOutageCount += outageCount;
+        }
+
+        const outageMinutes = toIntOrNull(day.outageMinutes);
+        if (outageMinutes !== null) {
+            outageMinutesDays++;
+            if (outageMinutes > 0) totalOutageMinutes += outageMinutes;
+        }
+
         const down = toIntOrNull(day.downCount);
-        if (down !== null && down > 0) totalDownCount += down;
+        if (down !== null && down > 0) legacyDownCount += down;
     }
 
     if (daysTracked === 0) return null;
     return {
         daysTracked,
         operatingDays,
-        totalDownCount
+        outageCountDays,
+        totalOutageCount,
+        outageMinutesDays,
+        totalOutageMinutes,
+        legacyDownCount,
+        firstDate,
+        lastDate
     };
+}
+
+function aggregateHistory30d(historyList) {
+    const agg = aggregateHistoryWindow(historyList, 30);
+    if (!agg) return null;
+    return stripNullishDeep({
+        daysTracked: agg.daysTracked,
+        operatingDays: agg.operatingDays,
+        totalDownCount: agg.outageCountDays > 0 ? agg.totalOutageCount : agg.legacyDownCount,
+        totalOutageMinutes: agg.outageMinutesDays > 0 ? agg.totalOutageMinutes : undefined
+    });
+}
+
+function aggregateHistory365d(historyList) {
+    if (HISTORY_DAYS <= 30) return null;
+    const agg = aggregateHistoryWindow(historyList, 365);
+    if (!agg) return null;
+    const hasOutageCount = agg.outageCountDays > 0;
+    const hasOutageMinutes = agg.outageMinutesDays > 0;
+    const avgOutageMinutesPerOpDay =
+        hasOutageMinutes && agg.operatingDays > 0
+            ? roundDecimal(agg.totalOutageMinutes / agg.operatingDays, 1)
+            : undefined;
+
+    return stripNullishDeep({
+        daysTracked: agg.daysTracked,
+        operatingDays: agg.operatingDays,
+        totalOutageCount: hasOutageCount ? agg.totalOutageCount : undefined,
+        totalOutageMinutes: hasOutageMinutes ? agg.totalOutageMinutes : undefined,
+        avgOutageMinutesPerOpDay
+    });
+}
+
+function compactDowntime(dt) {
+    if (!dt || typeof dt !== 'object' || dt.kind !== 'figures') return null;
+    return stripNullishDeep({
+        basis: typeof dt.basis === 'string' ? dt.basis : null,
+        windowDays: toIntOrNull(dt.windowDays),
+        outages: toIntOrNull(dt.outages),
+        observedDays: toIntOrNull(dt.observedDays),
+        medianMinutes: toIntOrNull(dt.medianMinutes),
+        longestMinutes: toIntOrNull(dt.longestMinutes),
+        downShare: roundDecimal(dt.downShare, 4)
+    });
 }
 
 function buildCompactAttractionStats(detail, fallbackMeta) {
@@ -519,6 +627,8 @@ function buildCompactAttractionStats(detail, fallbackMeta) {
     const ropeDrop = compactRopeDrop(detail.ropeDrop);
     const typicalWaits = compactTypicalWaits(detail.typicalWaits);
     const history30d = aggregateHistory30d(detail.history);
+    const history365d = aggregateHistory365d(detail.history);
+    const downtime = compactDowntime(detail.downtime);
 
     // No guardar entradas completamente vacías sin ninguna estadística ni previsión
     const hasData =
@@ -526,7 +636,9 @@ function buildCompactAttractionStats(detail, fallbackMeta) {
         bestVisitTimes.length > 0 ||
         ropeDrop !== null ||
         typicalWaits !== null ||
-        history30d !== null;
+        history30d !== null ||
+        history365d !== null ||
+        downtime !== null;
 
     if (!hasData) return null;
 
@@ -540,7 +652,9 @@ function buildCompactAttractionStats(detail, fallbackMeta) {
         bestVisitTimes: bestVisitTimes.length > 0 ? bestVisitTimes : undefined,
         ropeDrop: ropeDrop || undefined,
         typicalWaits: typicalWaits || undefined,
-        history30d: history30d || undefined
+        history30d: history30d || undefined,
+        history365d: history365d || undefined,
+        downtime: downtime || undefined
     });
 
     return { canonicalKey, record };
@@ -551,6 +665,7 @@ function buildCompactAttractionStats(detail, fallbackMeta) {
 // =========================================================================
 async function processPark(park) {
     if (rateLimitExhausted || authFailed) return false;
+    const parkStartMs = Date.now();
 
     const { parkStatus, attractions } = await discoverParkAttractions(park);
 
@@ -565,36 +680,110 @@ async function processPark(park) {
     }
 
     const attractionsMap = {};
+    const verboseProbes = [];
     let fetchedOk = 0;
     let failedCount = 0;
     let withForecast = 0;
     let withTypical = 0;
     let withHistory = 0;
+    let withHistory365 = 0;
+    let withOutageMin365 = 0;
+    let withDowntimeFigures = 0;
+    let totalRawBytes = 0;
+
+    const daysQuery = HISTORY_DAYS !== 30 ? `&days=${HISTORY_DAYS}` : '';
 
     await runWithConcurrency(attractions, ATTRACTION_CONCURRENCY, async (item) => {
         if (rateLimitExhausted || authFailed) return;
-        const res = await parkFanGet(`/${park.parkFanPath}/attractions/${encodeURIComponent(item.slug)}?forecast=true`);
+        const res = await parkFanGet(`/${park.parkFanPath}/attractions/${encodeURIComponent(item.slug)}?forecast=true${daysQuery}`);
         if (!res.ok || !res.data) {
             failedCount++;
             return;
         }
         fetchedOk++;
 
+        if (VERBOSE) {
+            totalRawBytes += Buffer.byteLength(JSON.stringify(res.data), 'utf8');
+        }
+
         const built = buildCompactAttractionStats(res.data, item);
         if (built) {
             if (built.record.hourlyForecast && built.record.hourlyForecast.length > 0) withForecast++;
             if (built.record.typicalWaits) withTypical++;
             if (built.record.history30d) withHistory++;
+            if (built.record.history365d) {
+                withHistory365++;
+                if (typeof built.record.history365d.totalOutageMinutes === 'number' && built.record.history365d.totalOutageMinutes > 0) {
+                    withOutageMin365++;
+                }
+            }
+            if (built.record.downtime) withDowntimeFigures++;
             attractionsMap[built.canonicalKey] = built.record;
+
+            if (VERBOSE) {
+                const rawHist = Array.isArray(res.data.history) ? res.data.history : [];
+                const rawAgg = aggregateHistoryWindow(rawHist, HISTORY_DAYS);
+                const sampleOutageDay = rawHist.find(d =>
+                    d && ((Number(d.outageMinutes) || 0) > 0 || (Number(d.outageCount) || 0) > 0 || (Number(d.downCount) || 0) > 0)
+                ) || rawHist[rawHist.length - 1] || null;
+                verboseProbes.push({
+                    name: built.record.name,
+                    histLen: rawHist.length,
+                    range: rawAgg && rawAgg.firstDate ? `${rawAgg.firstDate}..${rawAgg.lastDate}` : 'n/a',
+                    outageCountDays: rawAgg ? rawAgg.outageCountDays : 0,
+                    outageMinutesDays: rawAgg ? rawAgg.outageMinutesDays : 0,
+                    legacyDownCount: rawAgg ? rawAgg.legacyDownCount : 0,
+                    history365d: built.record.history365d || null,
+                    downtimeRaw: res.data.downtime || null,
+                    sampleDay: sampleOutageDay ? {
+                        date: sampleOutageDay.date,
+                        utilization: sampleOutageDay.utilization,
+                        hourlyP90Len: Array.isArray(sampleOutageDay.hourlyP90) ? sampleOutageDay.hourlyP90.length : 0,
+                        downCount: sampleOutageDay.downCount,
+                        outageCount: sampleOutageDay.outageCount,
+                        outageMinutes: sampleOutageDay.outageMinutes,
+                        withoutWait: sampleOutageDay.withoutWait
+                    } : null
+                });
+            }
         }
     });
 
+    const elapsedSec = ((Date.now() - parkStartMs) / 1000).toFixed(1);
     const savedCount = Object.keys(attractionsMap).length;
     console.log(
         `[${park.id}] Descubiertas=${attractions.length} | OK=${fetchedOk} (fail=${failedCount}) | ` +
-        `Guardadas=${savedCount} (forecast=${withForecast}, typical=${withTypical}, hist30d=${withHistory}) | reqs=${totalHttpRequests}` +
+        `Guardadas=${savedCount} (forecast=${withForecast}, typical=${withTypical}, hist30d=${withHistory}` +
+        (HISTORY_DAYS > 30 ? `, hist365=${withHistory365}, conOutageMin=${withOutageMin365}` : '') +
+        `, downtime=${withDowntimeFigures}) | ${elapsedSec}s | reqs=${totalHttpRequests}` +
         (lastRemainingHeader !== null ? ` | rateRem=${lastRemainingHeader}` : '')
     );
+
+    if (VERBOSE && verboseProbes.length > 0) {
+        const rawMb = (totalRawBytes / (1024 * 1024)).toFixed(2);
+        console.log(`  [VERBOSE] [${park.id}] Descarga bruta park.fan (days=${HISTORY_DAYS}): ${rawMb} MB en ${elapsedSec}s`);
+        const prioritized = [
+            ...verboseProbes.filter(p => (p.history365d && (p.history365d.totalOutageMinutes || 0) > 0) || (p.downtimeRaw && p.downtimeRaw.kind === 'figures')),
+            ...verboseProbes.filter(p => !((p.history365d && (p.history365d.totalOutageMinutes || 0) > 0) || (p.downtimeRaw && p.downtimeRaw.kind === 'figures')))
+        ].slice(0, 8);
+        for (const p of prioritized) {
+            const dtSummary = !p.downtimeRaw
+                ? 'none'
+                : p.downtimeRaw.kind === 'figures'
+                    ? `figures(basis=${p.downtimeRaw.basis}, win=${p.downtimeRaw.windowDays}d, out=${p.downtimeRaw.outages}, opDays=${p.downtimeRaw.observedDays}, med=${p.downtimeRaw.medianMinutes}m, max=${p.downtimeRaw.longestMinutes}m, share=${p.downtimeRaw.downShare})`
+                    : `withheld(basis=${p.downtimeRaw.basis}, reason=${p.downtimeRaw.reason})`;
+            const h365Summary = p.history365d
+                ? `days=${p.history365d.daysTracked}, opDays=${p.history365d.operatingDays}, outCnt=${p.history365d.totalOutageCount ?? 'n/a'}, outMin=${p.history365d.totalOutageMinutes ?? 'n/a'}, avgMin/opDay=${p.history365d.avgOutageMinutesPerOpDay ?? 'n/a'}`
+                : 'n/a';
+            console.log(
+                `  [PROBE][${park.id}] ${p.name} | hist=${p.histLen} (${p.range}) | fields(outCntDays=${p.outageCountDays}, outMinDays=${p.outageMinutesDays}, legacyDown=${p.legacyDownCount}) | ` +
+                `h365={${h365Summary}} | downtime=${dtSummary}`
+            );
+            if (p.sampleDay) {
+                console.log(`    sampleDay=${JSON.stringify(p.sampleDay)}`);
+            }
+        }
+    }
 
     if (savedCount === 0) {
         console.warn(`  [${park.id}] Sin datos útiles obtenidos; se conserva el documento existente en Firestore.`);
@@ -652,7 +841,7 @@ function selectParks() {
 
 async function run() {
     console.log('--- Iniciando actualización de estadísticas por atracción (Capa 2: park.fan) ---');
-    console.log(`Configuración: region=${REGION_FILTER} | park=${PARK_FILTERS ? Array.from(PARK_FILTERS).join(',') : 'todos'} | onlyOpen=${ONLY_OPEN} | DRY_RUN=${DRY_RUN}`);
+    console.log(`Configuración: region=${REGION_FILTER} | park=${PARK_FILTERS ? Array.from(PARK_FILTERS).join(',') : 'todos'} | days=${HISTORY_DAYS} | onlyOpen=${ONLY_OPEN} | DRY_RUN=${DRY_RUN}`);
 
     const parksToProcess = selectParks();
     if (parksToProcess.length === 0) {
