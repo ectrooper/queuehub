@@ -3230,7 +3230,7 @@ interface QueueTimesApi {
                                     id = "warner-la-monja",
                                     name = "La Monja",
                                     entityType = "ATTRACTION",
-                                    location = ThemeParksLocation(40.22990636162853, -3.5919680044250879)
+                                    location = ThemeParksLocation(40.22990636162853, -3.591968004425088)
                                 ),
                                 ThemeParksEntity(
                                     id = "warner-it-experience",
@@ -3322,7 +3322,7 @@ interface QueueTimesApi {
                     
                     val results = mutableListOf<ParkingRoute>()
                     
-                    routesConfig.forEach { (nameKey, origin, dest) ->
+                    routesConfig.forEach { [nameKey, origin, dest] ->
                         try {
                             val response = googleMapsApi.getDistanceMatrix(
                                 origins = origin,
@@ -3458,7 +3458,7 @@ interface QueueTimesApi {
                         val rawData = islaMagicaApi.getLiveData()
                         val rides = mutableListOf<Ride>()
                         
-                        ISLA_MAGICA_NAMES.forEach { (id, name) ->
+                        ISLA_MAGICA_NAMES.forEach { [id, name] ->
                             val info = rawData[id] as? Map<*, *>
                             if (info != null) {
                                 val waitTime = (info["tiempo_espera"] as? Double)?.toInt() ?: 0
@@ -3786,7 +3786,7 @@ interface QueueTimesApi {
                     .filter { it["date"] is String && (it["date"] as String).length >= 10 }
                     .groupBy { (it["date"] as String).substring(0, 10) }
                 
-                for ((date, entries) in groupedByDate) {
+                for ([date, entries] in groupedByDate) {
                     if (date.isEmpty()) continue
                     val activeEntries = entries.filter { (it["type"] as? String)?.uppercase() != "CLOSED" }
                     

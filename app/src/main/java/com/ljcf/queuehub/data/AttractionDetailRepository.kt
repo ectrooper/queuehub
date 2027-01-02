@@ -264,15 +264,6 @@ class AttractionDetailRepository(
         )
     }
 
-    fun clearCacheForPark(parkId: String) {
-        specsCache.remove(parkId)
-        statsCache.remove(parkId)
-        statusTrackerCache.remove(parkId)
-        ratingsCache.remove(parkId)
-        dailyHistoryCache.keys.filter { it.startsWith("${parkId}_") }.forEach { dailyHistoryCache.remove(it) }
-        historicalDailyCache.keys.filter { it.startsWith("${parkId}_") }.forEach { historicalDailyCache.remove(it) }
-    }
-
     private suspend fun fetchParkSpecs(parkId: String, forceRefresh: Boolean): ParkAttractionSpecsDocument? {
         if (!forceRefresh) {
             specsCache[parkId]?.let { return it }
@@ -561,15 +552,15 @@ fun mergeDailySamples(
         liveRide?.status == RideStatus.REFURBISHMENT
     val hasAnyOperatingSample = firestoreSamples.any { it.status == RideSampleStatus.OPERATING } ||
         localSamples.any { it.status == RideSampleStatus.OPERATING }
-    val sanitizedLocalSamples = if (liveIsExplicitlyInactive && !hasAnyOperatingSample) {
-        localSamples.filterNot { it.status == RideSampleStatus.DOWN }
-    } else {
-        localSamples
-    }
+    val filterOutLocalDown = liveIsExplicitlyInactive && !hasAnyOperatingSample
 
     val combined = buildList {
         firestoreSamples.forEach { add(it.copy(isLocalOrLive = false)) }
-        sanitizedLocalSamples.forEach { add(it.copy(isLocalOrLive = true)) }
+        localSamples.forEach { sample ->
+            if (!filterOutLocalDown || sample.status != RideSampleStatus.DOWN) {
+                add(sample.copy(isLocalOrLive = true))
+            }
+        }
     }.mapNotNull { s ->
         val m = parseHHmmToMinutes(s.time) ?: return@mapNotNull null
         m to s
@@ -577,7 +568,7 @@ fun mergeDailySamples(
 
     // Deduplicación inteligente: colapsa puntos del mismo estado a <=2 min, pero conserva siempre cambios de estado
     val deduped = mutableListOf<Pair<Int, RideDailySample>>()
-    for ((minute, sample) in combined) {
+    for ([minute, sample] in combined) {
         val prev = deduped.lastOrNull()
         if (prev != null && prev.second.status == sample.status && abs(minute - prev.first) <= 2) {
             val preferred = when {
@@ -613,7 +604,7 @@ fun mergeDailySamples(
                 deduped.add(pointMin to RideDailySample(pointTime, liveWait, liveStatus, isLocalOrLive = true))
             }
         } else {
-            val (lastMin, lastSample) = last
+            val [lastMin, lastSample] = last
             if (lastSample.status != liveStatus) {
                 // Cambio real de estado respecto a la última muestra registrada
                 val transitionMin = if (updatedMin != null && updatedMin in (lastMin + 1)..nowMin) updatedMin else nowMin
@@ -752,7 +743,7 @@ fun computeAvailabilitySummary(
                 endIdx == sorted.lastIndex &&
                 (liveRide == null || liveRide.status == RideStatus.DOWN)
             val nextIdx = if (idx < sorted.size) idx else null
-            val (minutes, isApprox) = computeIntervalDuration(startIdx, endIdx, nextIdx, isOngoing)
+            val [minutes, isApprox] = computeIntervalDuration(startIdx, endIdx, nextIdx, isOngoing)
             val endTime = when {
                 nextIdx != null -> sorted[nextIdx].time
                 isOngoing && nowLocalTime != null -> nowLocalTime
@@ -784,7 +775,7 @@ fun computeAvailabilitySummary(
 
             if (isSandwich) {
                 val nextIdx = idx
-                val (minutes, isApprox) = computeIntervalDuration(startIdx, endIdx, nextIdx, isOngoing = false)
+                val [minutes, isApprox] = computeIntervalDuration(startIdx, endIdx, nextIdx, isOngoing = false)
                 tempClosureMinutes += minutes
                 intervals.add(
                     RideAvailabilityInterval(
@@ -797,7 +788,7 @@ fun computeAvailabilitySummary(
                     )
                 )
             } else if (isOngoingMidDayClosure) {
-                val (minutes, isApprox) = computeIntervalDuration(startIdx, endIdx, nextIdx = null, isOngoing = true)
+                val [minutes, isApprox] = computeIntervalDuration(startIdx, endIdx, nextIdx = null, isOngoing = true)
                 tempClosureMinutes += minutes
                 ongoingTempClosureEndIdx = endIdx
                 intervals.add(
@@ -824,7 +815,7 @@ fun computeAvailabilitySummary(
         else -> -1
     }
     val windowEnd = maxOf(lastOperatingIdx, effectiveLastDownIdx, ongoingTempClosureEndIdx)
-    val activeWindowCount = if (windowStart >= 0 && windowEnd >= windowStart) {
+    val activeWindowCount = if (windowStart in 0..windowEnd) {
         sorted.subList(windowStart, windowEnd + 1).count { it.status != RideSampleStatus.REFURBISHMENT }
     } else {
         0
@@ -894,7 +885,7 @@ private fun computeTimeWeightedAvailabilityWindow(
     nowMin: Int?,
     hasOngoingTail: Boolean,
 ): TimeWeightedAvailabilityWindow? {
-    if (windowStart < 0 || windowEnd < windowStart || windowEnd >= sorted.size) return null
+    if (windowStart < 0 || windowEnd !in windowStart..<sorted.size) return null
 
     val maxSegmentMinutes = maxOf(safeInterval, 30)
     var operatingMinutes = 0
@@ -956,7 +947,7 @@ fun computeMergedReliability30d(
     val rolling = LinkedHashMap<String, DailyReliabilityEntry>()
     val todayEpochDay = parseIsoDateToEpochDay(todayDate)
 
-    trackerEntry?.recent30d?.forEach { (dKey, entry) ->
+    trackerEntry?.recent30d?.forEach { [dKey, entry] ->
         val dEpoch = parseIsoDateToEpochDay(dKey)
         val isWithin30d = if (todayEpochDay != null && dEpoch != null) {
             val diff = todayEpochDay - dEpoch
@@ -985,7 +976,7 @@ fun computeMergedReliability30d(
     val hasParkFanDataForRide = parkReportsDownInParkFan && (parkFanReliability?.hasMeaningfulData() == true)
     if (ownDays == 0) {
         if (!hasParkFanDataForRide) return null
-        return parkFanReliability?.takeIf { it.hasMeaningfulData() }
+        return parkFanReliability.takeIf { it.hasMeaningfulData() }
     }
 
     val ownStops = rolling.values.sumOf { it.stops }
@@ -1033,7 +1024,7 @@ fun computeMergedReliability30d(
         ).takeIf { it.hasMeaningfulData() }
     }
 
-    val pfDown = parkFanReliability?.totalDownCount ?: 0
+    val pfDown = parkFanReliability.totalDownCount
     // park.fan solo cubre días cerrados anteriores (nunca incluye hoy), así que durante los primeros
     // 28 días propios sumamos hoy al dato de park.fan sin duplicar días pasados.
     val mergedStops = if (ownDays >= 28) {
@@ -1054,8 +1045,8 @@ fun computeMergedReliability30d(
         else -> null
     }
 
-    val mergedDaysTracked = maxOf(ownDays, parkFanReliability?.daysTracked ?: 0)
-    val mergedOperatingDays = maxOf(ownDays, parkFanReliability?.operatingDays ?: 0)
+    val mergedDaysTracked = maxOf(ownDays, parkFanReliability.daysTracked)
+    val mergedOperatingDays = maxOf(ownDays, parkFanReliability.operatingDays)
 
     return Reliability30dSummary(
         daysTracked = mergedDaysTracked,
@@ -1098,10 +1089,10 @@ fun computeLongTermReliability(
     var earliestEpochDay: Long? = null
 
     if (trackerEntry != null && todayYmIdx != null) {
-        for ((ym, entry) in trackerEntry.monthly12m) {
+        for ([ym, entry] in trackerEntry.monthly12m) {
             val ymIdx = parseYearMonthIndex(ym) ?: continue
             val diff = todayYmIdx - ymIdx
-            if (diff < 0 || diff > 11) continue
+            if (diff !in 0..11) continue
             if (entry.operatingDays <= 0 || entry.operatingMinutes <= 0) continue
             ownOpDays += entry.operatingDays
             ownStops += entry.stops.coerceAtLeast(0)
@@ -1115,7 +1106,7 @@ fun computeLongTermReliability(
 
     val cutoff = trackerEntry?.monthlyCutoffDate?.takeIf { it.length >= 10 }?.substring(0, 10)
     if (trackerEntry != null) {
-        for ((dKey, entry) in trackerEntry.recent30d) {
+        for ([dKey, entry] in trackerEntry.recent30d) {
             if (dKey.length < 10) continue
             val dateOnly = dKey.substring(0, 10)
             if (dateOnly >= todayDate) continue
@@ -1124,7 +1115,7 @@ fun computeLongTermReliability(
             val dEpoch = parseIsoDateToEpochDay(dateOnly)
             if (todayEpochDay != null && dEpoch != null) {
                 val age = todayEpochDay - dEpoch
-                if (age < 0L || age > 365L) continue
+                if (age !in 0L..365L) continue
                 if (earliestEpochDay == null || dEpoch < earliestEpochDay) {
                     earliestEpochDay = dEpoch
                 }
@@ -1480,15 +1471,15 @@ fun parseSpecsDocument(parkId: String, raw: Map<String, Any>): ParkAttractionSpe
     val rawAttractions = raw["attractions"] as? Map<String, Any> ?: emptyMap()
     val mapped = LinkedHashMap<String, AttractionSpecs>()
 
-    for ((rawKey, value) in rawAttractions) {
+    for ([rawKey, value] in rawAttractions) {
         val m = value as? Map<String, Any> ?: continue
         val key = normalizeRideKey(rawKey).ifEmpty { normalizeRideKey(m["name"] as? String ?: "") }
         if (key.isEmpty()) continue
 
         val statsMap = m["stats"] as? Map<String, Any> ?: emptyMap()
         val trainsMap = m["trains"] as? Map<String, Any>
-        val aliasesList = (m["aliases"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
-        val elementsList = (m["elements"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+        val aliasesList = (m["aliases"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+        val elementsList = (m["elements"] as? List<*>)?.filterIsInstance<String>() ?: emptyList()
 
         mapped[key] = AttractionSpecs(
             canonicalKey = key,
@@ -1552,7 +1543,7 @@ fun parseStatsDocument(raw: Map<String, Any>): Map<String, ParkFanAttractionStat
     val rawAttractions = raw["attractions"] as? Map<String, Any> ?: emptyMap()
     val result = LinkedHashMap<String, ParkFanAttractionStats>()
 
-    for ((rawKey, value) in rawAttractions) {
+    for ([rawKey, value] in rawAttractions) {
         val m = value as? Map<String, Any> ?: continue
         val key = normalizeRideKey(rawKey).ifEmpty { normalizeRideKey(m["name"] as? String ?: "") }
         if (key.isEmpty()) continue
@@ -1655,7 +1646,7 @@ fun parseDailyHistoryDocument(raw: Map<String, Any>): ParsedParkDailyRidesHistor
     val rawRides = raw["rides"] as? Map<String, Any> ?: emptyMap()
     val mapped = LinkedHashMap<String, ParsedRideDailyRecord>()
 
-    for ((rawKey, value) in rawRides) {
+    for ([rawKey, value] in rawRides) {
         val m = value as? Map<String, Any> ?: continue
         val key = normalizeRideKey(rawKey).ifEmpty { normalizeRideKey(m["name"] as? String ?: "") }
         if (key.isEmpty()) continue
@@ -1688,7 +1679,7 @@ fun parseStatusTrackerDocument(raw: Map<String, Any>): Map<String, RideStatusTra
     val rawRides = raw["rides"] as? Map<String, Any> ?: emptyMap()
     val result = LinkedHashMap<String, RideStatusTrackerEntry>()
 
-    for ((rawKey, value) in rawRides) {
+    for ([rawKey, value] in rawRides) {
         val m = value as? Map<String, Any> ?: continue
         val key = normalizeRideKey(rawKey).ifEmpty { normalizeRideKey(m["name"] as? String ?: "") }
         if (key.isEmpty()) continue
@@ -1696,7 +1687,7 @@ fun parseStatusTrackerDocument(raw: Map<String, Any>): Map<String, RideStatusTra
         val rawH30 = m["h30"] as? Map<String, Any>
         val parsedH30 = if (rawH30 != null) {
             buildMap {
-                for ((dateKey, dayVal) in rawH30) {
+                for ([dateKey, dayVal] in rawH30) {
                     val dm = dayVal as? Map<String, Any> ?: continue
                     val stops = (dm["s"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
                     val opMin = (dm["om"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
@@ -1720,7 +1711,7 @@ fun parseStatusTrackerDocument(raw: Map<String, Any>): Map<String, RideStatusTra
         val rawHm = m["hm"] as? Map<String, Any>
         val parsedHm = if (rawHm != null) {
             buildMap {
-                for ((ymKey, monthVal) in rawHm) {
+                for ([ymKey, monthVal] in rawHm) {
                     val mm = monthVal as? Map<String, Any> ?: continue
                     val opDays = (mm["d"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
                     val stops = (mm["s"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
@@ -1791,7 +1782,7 @@ fun resolveAvailablePastDates(
     val todayEpoch = parseIsoDateToEpochDay(todayDate) ?: return emptyList()
     val result = sortedSetOf<String>()
 
-    trackerEntry?.recent30d?.forEach { (dKey, entry) ->
+    trackerEntry?.recent30d?.forEach { [dKey, entry] ->
         if (!ISO_DATE_REGEX.matches(dKey) || dKey >= todayDate) return@forEach
         if (entry.operatingMinutes <= 0) return@forEach
         val dEpoch = parseIsoDateToEpochDay(dKey) ?: return@forEach
@@ -1818,13 +1809,13 @@ fun parseRatingsDocument(raw: Map<String, Any>): Map<String, AttractionGoogleRat
     val rawAttractions = raw["attractions"] as? Map<String, Any> ?: emptyMap()
     val result = LinkedHashMap<String, AttractionGoogleRating>()
 
-    for ((rawKey, value) in rawAttractions) {
+    for ([rawKey, value] in rawAttractions) {
         val m = value as? Map<String, Any> ?: continue
         val key = normalizeRideKey(rawKey).ifEmpty { normalizeRideKey(m["name"] as? String ?: "") }
         if (key.isEmpty()) continue
 
         val ratingVal = (m["rating"] as? Number)?.toFloat() ?: continue
-        if (ratingVal < 1.0f || ratingVal > 5.0f) continue
+        if (ratingVal !in 1.0f..5.0f) continue
         val countVal = (m["userRatingCount"] as? Number)?.toInt()?.coerceAtLeast(0) ?: 0
 
         result[key] = AttractionGoogleRating(

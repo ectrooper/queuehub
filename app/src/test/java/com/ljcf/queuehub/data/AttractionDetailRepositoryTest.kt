@@ -230,7 +230,7 @@ class AttractionDetailRepositoryTest {
 
     @Test
     fun resolveSpecsAndParseDocuments_matchesByExternalIdAndAliases() {
-        val rawSpecs = mapOf<String, Any>(
+        val rawSpecs = mapOf(
             "parkId" to "warner",
             "attribution" to "Coasterpedia (CC BY-SA 4.0) & Wikimedia Commons",
             "attractions" to mapOf(
@@ -649,7 +649,7 @@ class AttractionDetailRepositoryTest {
 
     @Test
     fun parseRatingsDocument_and_resolveRatingForRide_workAndFilterInvalidEntries() {
-        val raw = mapOf<String, Any>(
+        val raw = mapOf(
             "parkId" to "warner",
             "attractions" to mapOf(
                 "batman gotham city escape" to mapOf(
@@ -691,7 +691,7 @@ class AttractionDetailRepositoryTest {
 
     @Test
     fun parseSpecsDocument_parsesModelWorldCounts() {
-        val raw = mapOf<String, Any>(
+        val raw = mapOf(
             "parkId" to "warner",
             "attractions" to mapOf(
                 "stunt fall" to mapOf(
@@ -965,7 +965,7 @@ class AttractionDetailRepositoryTest {
 
     @Test
     fun parseStatsDocument_parsesParkFanDowntimeSummary() {
-        val raw = mapOf<String, Any>(
+        val raw = mapOf(
             "parkId" to "dlp",
             "attractions" to mapOf(
                 "big thunder mountain" to mapOf(
@@ -1013,7 +1013,7 @@ class AttractionDetailRepositoryTest {
 
     @Test
     fun parseStatusTrackerDocument_parsesMonthly12mRollupsAndMetadata() {
-        val raw = mapOf<String, Any>(
+        val raw = mapOf(
             "parkId" to "warner",
             "rides" to mapOf(
                 "batman gotham city escape" to mapOf(

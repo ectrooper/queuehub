@@ -2434,7 +2434,7 @@ object RideFilterHelper {
                 }
                 "zonas" -> {
                     val zones = rides.groupBy { getZoneForRide(park, it.name) }
-                    for ((zoneName, zoneRides) in zones.entries.sortedBy { it.key }) {
+                    for ([zoneName, zoneRides] in zones.entries.sortedBy { it.key }) {
                         result.add(RideRowItem.HeaderRow(zoneName))
                         zoneRides.asSequence()
                             .sortedWith(compareBy<Ride> { if (it.isOpen) 0 else 1 }.thenByDescending { it.waitTime })
@@ -2500,7 +2500,7 @@ object RideFilterHelper {
             }
             "zonas" -> {
                 val zones = rides.groupBy { getZoneForRide(park, it.name) }
-                for ((zoneName, zoneRides) in zones.entries.sortedBy { it.key }) {
+                for ([zoneName, zoneRides] in zones.entries.sortedBy { it.key }) {
                     result.add(RideRowItem.HeaderRow(zoneName))
                     zoneRides.asSequence()
                         .sortedWith(compareBy<Ride> { if (it.isOpen) 0 else 1 }.thenByDescending { it.waitTime })

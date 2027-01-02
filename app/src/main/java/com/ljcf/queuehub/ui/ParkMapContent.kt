@@ -68,6 +68,7 @@ import androidx.core.graphics.applyCanvas
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toDrawable
 import androidx.core.graphics.toColorInt
+import androidx.core.graphics.withClip
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -1286,11 +1287,10 @@ private class BubbleHoldProgressDrawable(private val cornerRadiusPx: Float) : Dr
         boundsRect.set(bounds)
         clipPath.reset()
         clipPath.addRoundRect(boundsRect, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
-        val save = canvas.save()
-        canvas.clipPath(clipPath)
-        val fillRight = boundsRect.left + boundsRect.width() * progress
-        canvas.drawRect(boundsRect.left, boundsRect.top, fillRight, boundsRect.bottom, fillPaint)
-        canvas.restoreToCount(save)
+        canvas.withClip(clipPath) {
+            val fillRight = boundsRect.left + boundsRect.width() * progress
+            drawRect(boundsRect.left, boundsRect.top, fillRight, boundsRect.bottom, fillPaint)
+        }
     }
 
     override fun setAlpha(alpha: Int) {
@@ -1301,7 +1301,10 @@ private class BubbleHoldProgressDrawable(private val cornerRadiusPx: Float) : Dr
         fillPaint.colorFilter = colorFilter
     }
 
-    @Deprecated("Deprecated in Java")
+    @Deprecated(
+        message = "Deprecated in Java",
+        replaceWith = ReplaceWith("PixelFormat.TRANSLUCENT", "android.graphics.PixelFormat"),
+    )
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 

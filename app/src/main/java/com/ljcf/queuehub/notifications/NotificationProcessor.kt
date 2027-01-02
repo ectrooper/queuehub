@@ -27,7 +27,7 @@ class NotificationProcessor(private val context: Context) {
         // Agrupar alertas por parque para hacer menos llamadas a la API
         val alertsByPark = allAlerts.groupBy { it.parkId }
 
-        alertsByPark.forEach { (parkId, alerts) ->
+        alertsByPark.forEach { [parkId, alerts] ->
             val park = ThemePark.entries.find { it.id == parkId } ?: return@forEach
             
             try {
@@ -66,7 +66,7 @@ class NotificationProcessor(private val context: Context) {
                     if (latestClosingTimeMillis > 0 && nowMillis > (latestClosingTimeMillis + oneHourMargin)) {
                         alertDao.clearParkAlerts(parkId)
                     } else {
-                        // Si está cerrado pero aún no ha pasado el margen (o es temprano),
+                        // Si está cerrado, pero aún no ha pasado el margen (o es temprano),
                         // reseteamos triggers solo de ESTE parque por si hay reaperturas o extensiones.
                         alertDao.resetParkTriggered(parkId)
                     }

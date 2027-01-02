@@ -21,7 +21,6 @@ import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -966,7 +965,6 @@ private fun HeaderTagChip(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LiveStatusRow(
     park: ThemePark,
@@ -976,7 +974,7 @@ private fun LiveStatusRow(
     currentLang: AppLanguage,
 ) {
     val uriHandler = LocalUriHandler.current
-    val (statusText, statusColor) = when {
+    val [statusText, statusColor] = when {
         ride.isOpen || ride.status == RideStatus.OPERATING -> {
             val waitColor = when {
                 ride.waitTime <= 15 -> GreenOk
@@ -1024,7 +1022,7 @@ private fun LiveStatusRow(
         }
 
         if (trend != null && (ride.isOpen || ride.status == RideStatus.OPERATING)) {
-            val (trendIcon, trendLabel, trendColor) = when (trend) {
+            val [trendIcon, trendLabel, trendColor] = when (trend) {
                 RideWaitTrend.UP -> Triple(
                     Icons.AutoMirrored.Rounded.TrendingUp,
                     tr("RIDE_DETAIL_TREND_UP", currentLang),
@@ -1338,7 +1336,6 @@ private data class SpecMetricCell(
     val trailingHeader: AnnotatedString? = null,
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TechnicalSpecsCard(
     specs: AttractionSpecs?,
@@ -1802,7 +1799,6 @@ private fun mapForecastPointsToParkLocal(
     return filtered.map { it.third }.sortedBy { it.minutesOfDay }.distinctBy { it.minutesOfDay }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AvailabilityAndChartCard(
     rideTitle: String,
@@ -2049,7 +2045,7 @@ private fun AvailabilityAndChartCard(
                                 reliability30d.windowDays,
                                 reliability30d.totalDownCount,
                             )
-                            val (prefix30d, body30d) = splitLabelPrefix(reliabilityText)
+                            val [prefix30d, body30d] = splitLabelPrefix(reliabilityText)
                             ReliabilityFooterLabelledText(prefix = prefix30d, body = body30d)
                         }
 
@@ -2070,7 +2066,7 @@ private fun AvailabilityAndChartCard(
                                     tr("RIDE_DETAIL_AVG_DOWN_DURATION", currentLang),
                                     formatDurationShort(avgMin),
                                 )
-                                val (prefixAvg, bodyAvg) = splitLabelPrefix(avgText)
+                                val [prefixAvg, bodyAvg] = splitLabelPrefix(avgText)
                                 ReliabilityFooterLabelledText(prefix = prefixAvg, body = bodyAvg)
                             }
                         }
@@ -2089,7 +2085,7 @@ private fun AvailabilityAndChartCard(
                                     .padding(top = 1.dp)
                                     .size(14.dp),
                             )
-                            val (longTermPrefix, longTermBody) = when (longTermReliability.source) {
+                            val [longTermPrefix, longTermBody] = when (longTermReliability.source) {
                                 LongTermReliabilitySource.OWN_TRACKER -> {
                                     val months = (longTermReliability.windowMonths ?: 2).coerceIn(2, 12)
                                     val prefix = safeFormat(
@@ -2227,7 +2223,7 @@ private fun EmptyRideEvolutionChart(
     isParkOpen: Boolean?,
     currentLang: AppLanguage,
 ) {
-    val (reasonKey, icon, tint) = when (rideStatus) {
+    val [reasonKey, icon, tint] = when (rideStatus) {
         RideStatus.NOT_OPERATING -> Triple("RIDE_DETAIL_CHART_EMPTY_NOT_OPERATING", Icons.Rounded.Schedule, SlateClosed)
         RideStatus.CLOSED_TODAY -> Triple("RIDE_DETAIL_CHART_EMPTY_CLOSED_TODAY", Icons.Rounded.Schedule, SlateClosed)
         RideStatus.REFURBISHMENT -> Triple("RIDE_DETAIL_CHART_EMPTY_REFURBISHMENT", Icons.Rounded.Build, AmberWarn)
@@ -2405,7 +2401,7 @@ internal fun RideWaitEvolutionChart(
 
     val visibleMinutes = remember(parsedSamples, parsedIntervals, forecastPoints) {
         buildList {
-            parsedSamples.forEach { (minute, sample) ->
+            parsedSamples.forEach { [minute, sample] ->
                 if ((sample.status == RideSampleStatus.OPERATING && sample.waitTime != null) ||
                     sample.status == RideSampleStatus.DOWN
                 ) {
@@ -2570,7 +2566,7 @@ internal fun RideWaitEvolutionChart(
                     }
 
                     // 2. Bandas verticales de disponibilidad (Parada = rojo, Cierre temporal = naranja coral)
-                    parsedIntervals.forEach { (startMin, endMin, interval) ->
+                    parsedIntervals.forEach { [startMin, endMin, interval] ->
                         val x1 = xFor(startMin)
                         val x2 = maxOf(xFor(endMin), x1 + 6.dp.toPx()).coerceAtMost(w)
                         val bandColor = if (interval.type == RideAvailabilityIssueType.CONFIRMED_DOWN) {
@@ -2613,7 +2609,7 @@ internal fun RideWaitEvolutionChart(
                     // 4. Curva real (segmentada por bloques operativos, sin inventar datos sobre paradas)
                     val segments = mutableListOf<MutableList<Offset>>()
                     var currentSegment = mutableListOf<Offset>()
-                    parsedSamples.forEach { (minute, sample) ->
+                    parsedSamples.forEach { [minute, sample] ->
                         if (sample.status == RideSampleStatus.OPERATING && sample.waitTime != null) {
                             currentSegment.add(Offset(xFor(minute), yFor(sample.waitTime)))
                         } else if (currentSegment.isNotEmpty()) {
@@ -2697,7 +2693,7 @@ internal fun RideWaitEvolutionChart(
                         end = Offset(w, h),
                         strokeWidth = 1.dp.toPx(),
                     )
-                    val (minorStep, majorStep) = when {
+                    val [minorStep, majorStep] = when {
                         spanInt <= 240 -> 15 to 60
                         spanInt <= 780 -> 30 to 60
                         else -> 60 to 120
@@ -3078,7 +3074,7 @@ private fun DynamicAttributionFooter(
         buildAnnotatedString {
             append(prefix)
             append(" ")
-            sources.forEachIndexed { index, (label, url) ->
+            sources.forEachIndexed { index, [label, url] ->
                 if (index > 0) append(" · ")
                 if (url != null) {
                     withLink(LinkAnnotation.Url(url = url, styles = linkStyles)) {

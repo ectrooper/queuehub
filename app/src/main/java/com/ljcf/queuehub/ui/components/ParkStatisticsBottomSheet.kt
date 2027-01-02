@@ -2422,7 +2422,7 @@ private fun LineChartCanvas(
 
                 if (parsedMinutes != null) {
                     val spanInt = (maxMinute - minMinute).coerceAtLeast(1)
-                    val (minorStep, majorStep) = when {
+                    val [minorStep, majorStep] = when {
                         spanInt <= 240 -> 15 to 60
                         spanInt <= 780 -> 30 to 60
                         else -> 60 to 120
@@ -3604,8 +3604,8 @@ private fun WeeklyTrendSection(
 
 @Composable
 fun QueueHubSectionHeaderDivider(
-    title: String = "",
     modifier: Modifier = Modifier,
+    title: String = "",
     icon: ImageVector? = null,
     iconTint: Color = Color(0xFFFFD54F),
 ) {

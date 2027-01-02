@@ -27,10 +27,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -110,15 +106,16 @@ import java.util.TimeZone
 
 fun formatGroupedHolidayDates(dates: List<String>, langCode: String): String {
     if (dates.isEmpty()) return ""
-    val sdfInput = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-    val parsedDates = dates.mapNotNull {
-        try {
-            val d = sdfInput.parse(it)
-            if (d != null) {
-                val cal = Calendar.getInstance().apply { time = d }
-                Triple(cal.get(Calendar.DAY_OF_MONTH), d, it)
-            } else null
-        } catch (_: Exception) { null }
+    val parsedDates = SimpleDateFormat("yyyy-MM-dd", Locale.US).let { sdfInput ->
+        dates.mapNotNull {
+            try {
+                val d = sdfInput.parse(it)
+                if (d != null) {
+                    val cal = Calendar.getInstance().apply { time = d }
+                    Triple(cal.get(Calendar.DAY_OF_MONTH), d, it)
+                } else null
+            } catch (_: Exception) { null }
+        }
     }.sortedBy { it.first }
 
     if (parsedDates.isEmpty()) return dates.joinToString(", ")
@@ -431,7 +428,7 @@ fun ParkScheduleCalendarView(
             val groupedByDesc = predWithDesc.groupBy { it.second }
             var counter = 1
 
-            groupedByDesc.forEach { (desc, items) ->
+            groupedByDesc.forEach { [desc, items] ->
                 val idx = counter++
                 val dateList = items.map { it.first }.sorted()
 
@@ -1037,7 +1034,7 @@ fun ParkScheduleCalendarView(
                                 (shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = tween(650, easing = FastOutSlowInEasing)) + fadeOut(animationSpec = tween(400)))
                             },
                             label = "LegendShutterAnimation"
-                        ) { (tab, _) ->
+                        ) { [tab, _] ->
                             if (tab == 0) {
                                 val uniqueRanges = remember(scheduleColorsMap) {
                                     val list = mutableListOf<String>()

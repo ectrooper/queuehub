@@ -1064,7 +1064,7 @@ private fun MorphingHistoricalWaitChart(
                         fun drawIntervals(snap: HistoricalChartSnapshot, alphaScale: Float) {
                             if (alphaScale <= 0.01f) return
                             val snapSpan = snap.spanInt.toFloat()
-                            snap.parsedIntervals.forEach { (startMin, endMin, interval) ->
+                            snap.parsedIntervals.forEach { [startMin, endMin, interval] ->
                                 val x1 = ((startMin - snap.minMinute) / snapSpan).coerceIn(0f, 1f) * w
                                 val x2 = maxOf(
                                     ((endMin - snap.minMinute) / snapSpan).coerceIn(0f, 1f) * w,
@@ -1239,7 +1239,7 @@ private fun MorphingHistoricalWaitChart(
                             end = Offset(w, h),
                             strokeWidth = 1.dp.toPx(),
                         )
-                        val (minorStep, majorStep) = when {
+                        val [minorStep, majorStep] = when {
                             currentSnapshot.spanInt <= 240 -> 15 to 60
                             currentSnapshot.spanInt <= 780 -> 30 to 60
                             else -> 60 to 120
@@ -1367,7 +1367,7 @@ private fun buildHistoricalChartSnapshot(
     }
 
     val visibleMinutes = buildList {
-        parsedSamples.forEach { (minute, sample) ->
+        parsedSamples.forEach { [minute, sample] ->
             if ((sample.status == RideSampleStatus.OPERATING && sample.waitTime != null) ||
                 sample.status == RideSampleStatus.DOWN
             ) {
@@ -1405,7 +1405,7 @@ private fun buildHistoricalChartSnapshot(
     var currentSegment = mutableListOf<NormalizedChartPoint>()
     val allPoints = mutableListOf<NormalizedChartPoint>()
 
-    parsedSamples.forEach { (minute, sample) ->
+    parsedSamples.forEach { [minute, sample] ->
         if (sample.status == RideSampleStatus.OPERATING && sample.waitTime != null) {
             val pt = NormalizedChartPoint(
                 u = ((minute - minMinute) / spanMin).coerceIn(0f, 1f),
