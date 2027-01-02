@@ -821,6 +821,7 @@ async function flushPerRideBatch(park, dateStr, ticks) {
     const dailyDocId = `${park.id}_${dateStr}`;
     let existingDailyRides = {};
     let existingTrackerRides = {};
+    let existingAvailableDates = [];
     if (!DRY_RUN && db) {
         const [dailySnap, trackerSnap] = await Promise.all([
             db.collection('park_rides_daily_history').doc(dailyDocId).get(),
@@ -829,8 +830,14 @@ async function flushPerRideBatch(park, dateStr, ticks) {
         if (dailySnap.exists && dailySnap.data()?.rides && typeof dailySnap.data().rides === 'object') {
             existingDailyRides = dailySnap.data().rides;
         }
-        if (trackerSnap.exists && trackerSnap.data()?.rides && typeof trackerSnap.data().rides === 'object') {
-            existingTrackerRides = trackerSnap.data().rides;
+        if (trackerSnap.exists) {
+            const trackerData = trackerSnap.data();
+            if (trackerData?.rides && typeof trackerData.rides === 'object') {
+                existingTrackerRides = trackerData.rides;
+            }
+            if (Array.isArray(trackerData?.availableDates)) {
+                existingAvailableDates = trackerData.availableDates;
+            }
         }
     }
 
@@ -969,6 +976,30 @@ async function flushPerRideBatch(park, dateStr, ticks) {
         }
     }
 
+    // Índice ligero de días con historial por parque (hasta 366 días, ~4 KB máx., 0 escrituras extra)
+    const availableDateSet = new Set();
+    const refMs = Date.parse(`${dateStr}T00:00:00Z`);
+    const maxHistoryAgeMs = 366 * 24 * 60 * 60 * 1000;
+    const addDateIfRecent = (d) => {
+        if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+        const dMs = Date.parse(`${d}T00:00:00Z`);
+        if (Number.isNaN(dMs) || Number.isNaN(refMs)) return;
+        const diff = refMs - dMs;
+        if (diff >= 0 && diff <= maxHistoryAgeMs) {
+            availableDateSet.add(d);
+        }
+    };
+    existingAvailableDates.forEach(addDateIfRecent);
+    for (const entry of Object.values(updatedTrackerRides)) {
+        if (entry?.h30 && typeof entry.h30 === 'object') {
+            Object.keys(entry.h30).forEach(addDateIfRecent);
+        }
+    }
+    if (Object.keys(updatedDailyRides).length > 0) {
+        addDateIfRecent(dateStr);
+    }
+    const availableDates = Array.from(availableDateSet).sort();
+
     const dailyPayload = {
         parkId: park.id,
         date: dateStr,
@@ -980,6 +1011,7 @@ async function flushPerRideBatch(park, dateStr, ticks) {
     const trackerPayload = {
         parkId: park.id,
         lastUpdated: lastNowIso,
+        availableDates,
         rides: updatedTrackerRides
     };
 

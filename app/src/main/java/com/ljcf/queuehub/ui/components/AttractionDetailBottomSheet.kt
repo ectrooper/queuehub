@@ -41,6 +41,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsTransit
 import androidx.compose.material.icons.rounded.History
@@ -178,21 +180,21 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-private val SheetBgColor = Color(0xFF131524)
-private val CardBgColor = Color(0xFF1C1E30)
-private val CardSubtleBgColor = Color(0xFF23263B)
-private val CardBorderColor = Color.White.copy(alpha = 0.08f)
-private val GoldAccent = Color(0xFFFFD54F)
-private val CyanAccent = Color(0xFF4DD0E1)
-private val GreenOk = Color(0xFF66BB6A)
-private val AmberWarn = Color(0xFFFFCA68)
-private val TempClosureCoral = Color(0xFFFF7043)
-private val RedDown = Color(0xFFEF5350)
-private val RedDownText = Color(0xFFFF8A80)
-private val SlateClosed = Color(0xFFB0BEC5)
-private val TextPrimary = Color.White
-private val TextSecondary = Color(0xFFD6DBEE)
-private val TextMuted = Color(0xFFB4BCD6)
+internal val SheetBgColor = Color(0xFF131524)
+internal val CardBgColor = Color(0xFF1C1E30)
+internal val CardSubtleBgColor = Color(0xFF23263B)
+internal val CardBorderColor = Color.White.copy(alpha = 0.08f)
+internal val GoldAccent = Color(0xFFFFD54F)
+internal val CyanAccent = Color(0xFF4DD0E1)
+internal val GreenOk = Color(0xFF66BB6A)
+internal val AmberWarn = Color(0xFFFFCA68)
+internal val TempClosureCoral = Color(0xFFFF7043)
+internal val RedDown = Color(0xFFEF5350)
+internal val RedDownText = Color(0xFFFF8A80)
+internal val SlateClosed = Color(0xFFB0BEC5)
+internal val TextPrimary = Color.White
+internal val TextSecondary = Color(0xFFD6DBEE)
+internal val TextMuted = Color(0xFFB4BCD6)
 
 private const val WIKIMEDIA_USER_AGENT = "QueueHub/2.2 (Android; AttractionDetail)"
 
@@ -227,6 +229,7 @@ fun AttractionDetailBottomSheet(
             )
         )
     }
+    var showHistoricalDaysSheet by remember(park.id, ride.name) { mutableStateOf(false) }
 
     LaunchedEffect(park.id, ride.name, ride.waitTime, ride.status, ride.lastUpdated, isParkOpen, initialBundle) {
         if (initialBundle != null) {
@@ -306,6 +309,11 @@ fun AttractionDetailBottomSheet(
                 currentLang = currentLang,
                 onCreateAlert = { onCreateAlert(ride) },
                 onViewOnMap = { onViewOnMap(ride) },
+                onOpenHistoricalDays = if (bundle.availablePastDates.isNotEmpty()) {
+                    { showHistoricalDaysSheet = true }
+                } else {
+                    null
+                },
                 isParkOpen = isParkOpen,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -340,6 +348,19 @@ fun AttractionDetailBottomSheet(
             }
         }
     }
+
+    if (showHistoricalDaysSheet && bundle.availablePastDates.isNotEmpty()) {
+        AttractionHistoricalDaysSheet(
+            park = park,
+            ride = ride,
+            rideTitle = remember(ride.name, park) { simplifyRideName(ride.name, park) },
+            specs = bundle.specs,
+            availablePastDates = bundle.availablePastDates,
+            todayDate = bundle.parkTodayDate.ifBlank { formatParkLocalDate(park.timeZone) },
+            currentLang = currentLang,
+            onDismissRequest = { showHistoricalDaysSheet = false },
+        )
+    }
 }
 
 @Composable
@@ -351,6 +372,7 @@ internal fun AttractionDetailSheetContent(
     onCreateAlert: () -> Unit,
     onViewOnMap: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenHistoricalDays: (() -> Unit)? = null,
     isParkOpen: Boolean? = null,
     defaultSpecsExpanded: Boolean = false,
     initialHeaderCollapseFraction: Float = 0f,
@@ -501,7 +523,8 @@ internal fun AttractionDetailSheetContent(
                         bundle.availability.hasChartData() ||
                         visibleForecastPoints.isNotEmpty() ||
                         (resolvedReliability30d?.hasMeaningfulData() == true) ||
-                        (resolvedLongTermReliability?.hasMeaningfulData() == true)
+                        (resolvedLongTermReliability?.hasMeaningfulData() == true) ||
+                        bundle.availablePastDates.isNotEmpty()
                     if (showAvailabilityCard) {
                         AvailabilityAndChartCard(
                             rideTitle = cleanTitle,
@@ -511,6 +534,7 @@ internal fun AttractionDetailSheetContent(
                             forecastPoints = visibleForecastPoints,
                             reliability30d = resolvedReliability30d,
                             longTermReliability = resolvedLongTermReliability,
+                            onOpenHistoricalDays = onOpenHistoricalDays,
                             currentLang = currentLang,
                         )
                     }
@@ -1753,7 +1777,7 @@ private fun SpecsMetricGrid(
 // 4. EVOLUCIÓN DE HOY Y DISPONIBILIDAD (KPIs + Gráfica Canvas + Incidencias)
 // =========================================================================
 
-private data class LocalForecastChartPoint(
+internal data class LocalForecastChartPoint(
     val minutesOfDay: Int,
     val labelHHmm: String,
     val waitMinutes: Int,
@@ -1788,6 +1812,7 @@ private fun AvailabilityAndChartCard(
     forecastPoints: List<LocalForecastChartPoint>,
     reliability30d: Reliability30dSummary?,
     longTermReliability: LongTermReliabilitySummary? = null,
+    onOpenHistoricalDays: (() -> Unit)? = null,
     currentLang: AppLanguage,
 ) {
     val minSuffix = tr("NOTIF_MINUTES", currentLang).ifBlank { "min" }
@@ -2116,6 +2141,43 @@ private fun AvailabilityAndChartCard(
                     }
                 }
             }
+
+            // Botón discreto idéntico a "Ver más datos" para abrir la tarjeta modal de días anteriores
+            if (onOpenHistoricalDays != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(CardSubtleBgColor.copy(alpha = 0.72f))
+                        .clickable { onOpenHistoricalDays() }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CalendarMonth,
+                        contentDescription = null,
+                        tint = GoldAccent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = tr("RIDE_DETAIL_VIEW_PAST_DAYS", currentLang),
+                        fontFamily = Outfit,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        color = GoldAccent,
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = GoldAccent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -2239,7 +2301,7 @@ private fun EmptyRideEvolutionChart(
 }
 
 @Composable
-private fun KpiMiniTile(
+internal fun KpiMiniTile(
     label: String,
     value: String,
     subLabel: String?,
@@ -2287,7 +2349,7 @@ private fun KpiMiniTile(
 }
 
 @Composable
-private fun ChartLegendDot(
+internal fun ChartLegendDot(
     color: Color,
     label: String,
     dashed: Boolean = false,
@@ -2320,7 +2382,7 @@ private fun ChartLegendDot(
 }
 
 @Composable
-private fun RideWaitEvolutionChart(
+internal fun RideWaitEvolutionChart(
     samples: List<RideDailySample>,
     intervals: List<RideAvailabilityInterval>,
     forecastPoints: List<LocalForecastChartPoint>,
@@ -3047,7 +3109,7 @@ private fun DynamicAttributionFooter(
 // =========================================================================
 
 @Composable
-private fun DetailSectionCard(
+internal fun DetailSectionCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -3083,7 +3145,7 @@ private fun formatRideDuration(seconds: Int): String {
     return if (rem == 0) "$mins min" else "$mins:${rem.toString().padStart(2, '0')} min"
 }
 
-private fun formatDurationShort(minutes: Int): String {
+internal fun formatDurationShort(minutes: Int): String {
     val safe = minutes.coerceAtLeast(1)
     if (safe < 60) return "$safe min"
     val h = safe / 60
@@ -3123,7 +3185,7 @@ private fun formatShortLocalizedDate(isoDate: String, lang: AppLanguage): String
     }
 }
 
-private fun safeFormat(template: String, vararg args: Any): String {
+internal fun safeFormat(template: String, vararg args: Any): String {
     return try {
         String.format(Locale.getDefault(), template, *args)
     } catch (_: Exception) {

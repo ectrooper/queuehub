@@ -110,7 +110,15 @@ object CountdownCalculator {
     fun formatDisplayDate(isoDate: String, lang: AppLanguage, shortMonth: Boolean = true): String {
         val utcMillis = isoToUtcMidnightMillis(isoDate) ?: return isoDate
         val locale = Locale.forLanguageTag(lang.code)
-        val pattern = if (shortMonth) "d MMM yyyy" else "d MMMM yyyy"
+        val pattern = if (shortMonth) {
+            "d MMM yyyy"
+        } else {
+            when (lang) {
+                AppLanguage.ES, AppLanguage.PT -> "d 'de' MMMM 'de' yyyy"
+                AppLanguage.DE -> "d'.' MMMM yyyy"
+                else -> "d MMMM yyyy"
+            }
+        }
         return try {
             val sdf = SimpleDateFormat(pattern, locale).apply {
                 timeZone = UTC_TZ

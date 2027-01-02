@@ -1216,4 +1216,97 @@ class AttractionDetailRepositoryTest {
         assertEquals(20, result.avgDownMinutesPerDay) // 1200 / 60
         assertEquals(96, result.availabilityPercentage) // 30000 / 31200 = 96.15%
     }
+
+    @Test
+    fun parseStatusTrackerAvailableDates_filtersAndSortsValidIsoDates() {
+        val raw = mapOf<String, Any>(
+            "availableDates" to listOf("2027-01-01", "invalid", "2026-12-28", "2027-01-01", 123, "2026-12-30"),
+        )
+        val dates = parseStatusTrackerAvailableDates(raw)
+        assertEquals(listOf("2026-12-28", "2026-12-30", "2027-01-01"), dates)
+    }
+
+    @Test
+    fun resolveAvailablePastDates_usesRideH30ForLast30DaysAndParkIndexBeyond30Days() {
+        val tracker = RideStatusTrackerEntry(
+            canonicalKey = "batman",
+            recent30d = mapOf(
+                "2026-12-29" to DailyReliabilityEntry(stops = 0, operatingMinutes = 400, downMinutes = 0),
+                // Día con om=0 (no operó) -> debe quedar excluido
+                "2026-12-30" to DailyReliabilityEntry(stops = 1, operatingMinutes = 0, downMinutes = 300),
+                "2027-01-01" to DailyReliabilityEntry(stops = 1, operatingMinutes = 420, downMinutes = 30),
+                // Hoy -> nunca debe aparecer como día pasado
+                "2027-01-02" to DailyReliabilityEntry(stops = 0, operatingMinutes = 120, downMinutes = 0),
+            ),
+        )
+        val parkDates = listOf(
+            "2026-10-15", // > 30d -> permitido desde índice de parque
+            "2026-12-30", // <= 30d pero la atracción no operó -> NO se añade porque en <=30d manda h30
+            "2026-12-31", // <= 30d y sin entrada en h30 -> NO se añade
+            "2027-01-01",
+            "2027-01-02", // hoy -> excluido
+            "2027-01-03", // futuro -> excluido
+        )
+
+        val resolved = resolveAvailablePastDates(
+            trackerEntry = tracker,
+            parkAvailableDates = parkDates,
+            todayDate = "2027-01-02",
+        )
+        assertEquals(listOf("2026-10-15", "2026-12-29", "2027-01-01"), resolved)
+    }
+
+    @Test
+    fun computeAvailabilitySummary_historicalDay_disablesOngoingTrendAndBogusAllDayDown() {
+        // 1. Jornada cerrada que termina en DOWN -> nunca debe marcarse isOngoing=true ni trend ni notice
+        val samplesWithEndDown = listOf(
+            RideDailySample("12:00", 15, RideSampleStatus.OPERATING),
+            RideDailySample("14:00", 35, RideSampleStatus.OPERATING),
+            RideDailySample("16:00", 55, RideSampleStatus.OPERATING),
+            RideDailySample("18:00", null, RideSampleStatus.DOWN),
+            RideDailySample("18:30", null, RideSampleStatus.DOWN),
+        )
+        val closedDay = computeAvailabilitySummary(
+            samples = samplesWithEndDown,
+            intervalMinutes = 15,
+            liveRide = null,
+            trackerEntry = null,
+            todayDate = "2027-01-01",
+            isParkOpen = false,
+            isHistoricalDay = true,
+        )
+        assertNull(closedDay.trend)
+        assertNull(closedDay.currentStopNotice)
+        assertEquals(15, closedDay.minWaitToday)
+        assertEquals(55, closedDay.maxWaitToday)
+        assertEquals(1, closedDay.intervals.size)
+        assertFalse(closedDay.intervals.first().isOngoing)
+
+        // 2. Jornada cerrada con todo DOWN sin abrir nunca -> suprime falsas averías rojas
+        val allDownClosedDay = computeAvailabilitySummary(
+            samples = listOf(
+                RideDailySample("12:00", null, RideSampleStatus.DOWN),
+                RideDailySample("15:00", null, RideSampleStatus.DOWN),
+            ),
+            intervalMinutes = 15,
+            todayDate = "2027-01-01",
+            isParkOpen = false,
+            isHistoricalDay = true,
+        )
+        assertTrue(allDownClosedDay.intervals.isEmpty())
+        assertFalse(allDownClosedDay.hasChartData())
+        assertNull(allDownClosedDay.availabilityPercentage)
+    }
+
+    @Test
+    fun countdownCalculator_formatDisplayDate_includesNaturalPrepositions() {
+        val es = CountdownCalculator.formatDisplayDate("2027-02-01", AppLanguage.ES, shortMonth = false)
+        assertEquals("1 de febrero de 2027", es.lowercase(java.util.Locale.forLanguageTag("es")))
+
+        val pt = CountdownCalculator.formatDisplayDate("2027-02-01", AppLanguage.PT, shortMonth = false)
+        assertEquals("1 de fevereiro de 2027", pt.lowercase(java.util.Locale.forLanguageTag("pt")))
+
+        val de = CountdownCalculator.formatDisplayDate("2027-02-01", AppLanguage.DE, shortMonth = false)
+        assertTrue("Expected German ordinal dot in '$de'", de.startsWith("1. "))
+    }
 }

@@ -380,6 +380,7 @@ data class AttractionDetailBundle(
     val trackerEntry: RideStatusTrackerEntry? = null,
     val mergedReliability30d: Reliability30dSummary? = null,
     val longTermReliability: LongTermReliabilitySummary? = null,
+    val availablePastDates: List<String> = emptyList(),
     val googleRating: AttractionGoogleRating? = null,
     val parkTodayDate: String = "",
     val isLoading: Boolean = false,
@@ -397,5 +398,6 @@ data class AttractionDetailBundle(
             (parkFanStats?.hourlyForecast?.isNotEmpty() == true) ||
             (parkFanStats?.hasRecommendations() == true) ||
             (parkFanStats?.reliability30d?.hasMeaningfulData() == true) ||
-            (longTermReliability?.hasMeaningfulData() == true)
+            (longTermReliability?.hasMeaningfulData() == true) ||
+            availablePastDates.isNotEmpty()
 }

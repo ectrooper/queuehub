@@ -36,11 +36,17 @@ class AttractionDetailRepository(
     }
 
     private data class TimedCache<T>(val value: T, val fetchedAtMs: Long)
+    private data class CachedOptional<T>(val value: T?)
+    private data class ParsedParkStatusTracker(
+        val rides: Map<String, RideStatusTrackerEntry> = emptyMap(),
+        val availableDates: List<String> = emptyList(),
+    )
 
     private val specsCache = ConcurrentHashMap<String, ParkAttractionSpecsDocument>()
     private val statsCache = ConcurrentHashMap<String, TimedCache<Map<String, ParkFanAttractionStats>>>()
     private val dailyHistoryCache = ConcurrentHashMap<String, TimedCache<ParsedParkDailyRidesHistory>>()
-    private val statusTrackerCache = ConcurrentHashMap<String, TimedCache<Map<String, RideStatusTrackerEntry>>>()
+    private val historicalDailyCache = ConcurrentHashMap<String, CachedOptional<ParsedParkDailyRidesHistory>>()
+    private val statusTrackerCache = ConcurrentHashMap<String, TimedCache<ParsedParkStatusTracker>>()
     private val ratingsCache = ConcurrentHashMap<String, Map<String, AttractionGoogleRating>>()
 
     suspend fun loadAttractionDetail(
@@ -63,7 +69,8 @@ class AttractionDetailRepository(
         val specsDoc = specsDeferred.await()
         val statsMap = statsDeferred.await()
         val dailyDoc = dailyDeferred.await()
-        val trackerMap = trackerDeferred.await()
+        val trackerDoc = trackerDeferred.await()
+        val trackerMap = trackerDoc.rides
         val ratingsMap = ratingsDeferred.await()
 
         val candidates = buildRideMatchCandidates(ride.name, park)
@@ -72,12 +79,7 @@ class AttractionDetailRepository(
             externalId = ride.externalId,
             candidates = candidates,
         )
-        val extraAliases = buildList {
-            addAll(candidates)
-            matchedSpecs?.canonicalKey?.takeIf { it.isNotBlank() }?.let { add(it) }
-            matchedSpecs?.aliases?.map { normalizeRideKey(it) }?.filter { it.isNotBlank() }?.let { addAll(it) }
-            matchedSpecs?.name?.let { normalizeRideKey(it) }?.takeIf { it.isNotBlank() }?.let { add(it) }
-        }.distinct()
+        val extraAliases = buildRideAliasesWithSpecs(ride, park, matchedSpecs)
 
         val matchedStats = resolveStatsForRide(
             stats = statsMap,
@@ -139,6 +141,12 @@ class AttractionDetailRepository(
             todayDate = todayDate,
         )
 
+        val availablePastDates = resolveAvailablePastDates(
+            trackerEntry = matchedTracker,
+            parkAvailableDates = trackerDoc.availableDates,
+            todayDate = todayDate,
+        )
+
         val matchedRating = resolveRatingForRide(
             ratings = ratingsMap,
             candidates = extraAliases,
@@ -152,9 +160,107 @@ class AttractionDetailRepository(
             trackerEntry = matchedTracker,
             mergedReliability30d = mergedReliability30d,
             longTermReliability = longTermReliability,
+            availablePastDates = availablePastDates,
             googleRating = matchedRating,
             parkTodayDate = todayDate,
             isLoading = false,
+        )
+    }
+
+    /**
+     * Consulta síncrona en caché de una jornada cerrada ya descargada para evitar spinners innecesarios.
+     */
+    fun getCachedHistoricalRideDay(
+        park: ThemePark,
+        ride: Ride,
+        dateIso: String,
+        specs: AttractionSpecs? = null,
+    ): RideAvailabilitySummary? {
+        val docId = "${park.id}_$dateIso"
+        val cached = historicalDailyCache[docId] ?: return null
+        return computeHistoricalSummaryFromDoc(
+            dailyDoc = cached.value,
+            park = park,
+            ride = ride,
+            dateIso = dateIso,
+            specs = specs,
+        )
+    }
+
+    /**
+     * Carga bajo demanda una jornada cerrada (`park_rides_daily_history/{parkId}_{YYYY-MM-DD}`).
+     * Los días pasados son inmutables y se cachean en memoria toda la sesión para todas las atracciones del parque.
+     */
+    suspend fun loadHistoricalRideDay(
+        park: ThemePark,
+        ride: Ride,
+        dateIso: String,
+        specs: AttractionSpecs? = null,
+    ): RideAvailabilitySummary {
+        val docId = "${park.id}_$dateIso"
+        val cached = historicalDailyCache[docId]
+        val dailyDoc = if (cached != null) {
+            cached.value
+        } else {
+            val fetched = try {
+                val snap = firestoreProvider().collection(COLLECTION_RIDES_DAILY).document(docId).get().await()
+                snap.data?.let { parseDailyHistoryDocument(it) }
+            } catch (_: Exception) {
+                null
+            }
+            if (fetched != null) {
+                historicalDailyCache[docId] = CachedOptional(fetched)
+            }
+            fetched
+        }
+        return computeHistoricalSummaryFromDoc(
+            dailyDoc = dailyDoc,
+            park = park,
+            ride = ride,
+            dateIso = dateIso,
+            specs = specs,
+        )
+    }
+
+    private fun buildRideAliasesWithSpecs(
+        ride: Ride,
+        park: ThemePark,
+        specs: AttractionSpecs?,
+    ): List<String> {
+        val candidates = buildRideMatchCandidates(ride.name, park)
+        return buildList {
+            addAll(candidates)
+            specs?.canonicalKey?.takeIf { it.isNotBlank() }?.let { add(it) }
+            specs?.aliases?.map { normalizeRideKey(it) }?.filter { it.isNotBlank() }?.let { addAll(it) }
+            specs?.name?.let { normalizeRideKey(it) }?.takeIf { it.isNotBlank() }?.let { add(it) }
+        }.distinct()
+    }
+
+    private fun computeHistoricalSummaryFromDoc(
+        dailyDoc: ParsedParkDailyRidesHistory?,
+        park: ThemePark,
+        ride: Ride,
+        dateIso: String,
+        specs: AttractionSpecs?,
+    ): RideAvailabilitySummary {
+        if (dailyDoc == null) return RideAvailabilitySummary()
+        val aliases = buildRideAliasesWithSpecs(ride, park, specs)
+        val matched = resolveDailyRideSamples(
+            rides = dailyDoc.rides,
+            externalId = ride.externalId ?: specs?.themeParksEntityId,
+            candidates = aliases,
+        ) ?: return RideAvailabilitySummary(intervalMinutes = dailyDoc.intervalMinutes)
+        return computeAvailabilitySummary(
+            samples = matched.samples,
+            intervalMinutes = dailyDoc.intervalMinutes,
+            liveRide = null,
+            trackerEntry = null,
+            todayDate = dateIso,
+            parkTimeZoneId = park.timeZone,
+            nowLocalTime = null,
+            isParkOpen = false,
+            parkClosingTimeHHmm = null,
+            isHistoricalDay = true,
         )
     }
 
@@ -164,6 +270,7 @@ class AttractionDetailRepository(
         statusTrackerCache.remove(parkId)
         ratingsCache.remove(parkId)
         dailyHistoryCache.keys.filter { it.startsWith("${parkId}_") }.forEach { dailyHistoryCache.remove(it) }
+        historicalDailyCache.keys.filter { it.startsWith("${parkId}_") }.forEach { historicalDailyCache.remove(it) }
     }
 
     private suspend fun fetchParkSpecs(parkId: String, forceRefresh: Boolean): ParkAttractionSpecsDocument? {
@@ -224,19 +331,22 @@ class AttractionDetailRepository(
     private suspend fun fetchParkStatusTracker(
         parkId: String,
         forceRefresh: Boolean,
-    ): Map<String, RideStatusTrackerEntry> {
+    ): ParsedParkStatusTracker {
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
             statusTrackerCache[parkId]?.takeIf { now - it.fetchedAtMs < LIVE_HISTORY_CACHE_TTL_MS }?.let { return it.value }
         }
         return try {
             val snap = firestoreProvider().collection(COLLECTION_STATUS_TRACKER).document(parkId).get().await()
-            val data = snap.data ?: return emptyMap()
-            val parsed = parseStatusTrackerDocument(data)
+            val data = snap.data ?: return ParsedParkStatusTracker()
+            val parsed = ParsedParkStatusTracker(
+                rides = parseStatusTrackerDocument(data),
+                availableDates = parseStatusTrackerAvailableDates(data),
+            )
             statusTrackerCache[parkId] = TimedCache(parsed, now)
             parsed
         } catch (_: Exception) {
-            statusTrackerCache[parkId]?.value.orEmpty()
+            statusTrackerCache[parkId]?.value ?: ParsedParkStatusTracker()
         }
     }
 
@@ -547,10 +657,11 @@ fun computeAvailabilitySummary(
     nowLocalTime: String? = null,
     isParkOpen: Boolean? = null,
     parkClosingTimeHHmm: String? = null,
+    isHistoricalDay: Boolean = false,
 ): RideAvailabilitySummary {
     val safeInterval = intervalMinutes.coerceAtLeast(1)
     val sorted = samples.sortedBy { parseHHmmToMinutes(it.time) ?: Int.MAX_VALUE }
-    val nowMin = nowLocalTime?.let { parseHHmmToMinutes(it) }
+    val nowMin = if (isHistoricalDay) null else nowLocalTime?.let { parseHHmmToMinutes(it) }
 
     val operatingWithWait = sorted.filter {
         it.status == RideSampleStatus.OPERATING && it.waitTime != null && it.waitTime >= 0
@@ -569,8 +680,8 @@ fun computeAvailabilitySummary(
     val lastDownIdx = sorted.indexOfLast { it.status == RideSampleStatus.DOWN }
 
     // Si la atracción no ha operado en todo el día y su estado es inactivo (NOT_OPERATING / CLOSED_TODAY /
-    // REFURBISHMENT) o lleva varios días en D sin haber operado nunca (p. ej. acuáticas cerradas en invierno),
-    // no interpretar las muestras `D` como averías técnicas ni disponibilidad 0%.
+    // REFURBISHMENT), lleva varios días en D sin haber operado nunca, o es un día pasado cerrado sin
+    // muestras operativas, no interpretar las muestras `D` como averías técnicas ni disponibilidad 0%.
     val liveIsInactiveState = liveRide?.status == RideStatus.NOT_OPERATING ||
         liveRide?.status == RideStatus.CLOSED_TODAY ||
         liveRide?.status == RideStatus.REFURBISHMENT
@@ -581,7 +692,8 @@ fun computeAvailabilitySummary(
         todayDate.isNotBlank() &&
         trackerEntry.statusSinceDate < todayDate
     val suppressDownIntervals = firstOperatingIdx < 0 && (
-        liveIsInactiveState ||
+        isHistoricalDay ||
+            liveIsInactiveState ||
             isMultiDayUnobservedDown ||
             (liveRide != null && liveRide.status != RideStatus.DOWN)
         )
@@ -636,7 +748,8 @@ fun computeAvailabilitySummary(
             val startIdx = idx
             while (idx < sorted.size && sorted[idx].status == RideSampleStatus.DOWN) idx++
             val endIdx = idx - 1
-            val isOngoing = endIdx == sorted.lastIndex &&
+            val isOngoing = !isHistoricalDay &&
+                endIdx == sorted.lastIndex &&
                 (liveRide == null || liveRide.status == RideStatus.DOWN)
             val nextIdx = if (idx < sorted.size) idx else null
             val (minutes, isApprox) = computeIntervalDuration(startIdx, endIdx, nextIdx, isOngoing)
@@ -662,7 +775,8 @@ fun computeAvailabilitySummary(
             val endIdx = idx - 1
             val isSandwich = lastOperatingIdx > firstOperatingIdx && startIdx > firstOperatingIdx && endIdx < lastOperatingIdx
             val startMin = parseHHmmToMinutes(sorted[startIdx].time)
-            val isOngoingMidDayClosure = !isSandwich &&
+            val isOngoingMidDayClosure = !isHistoricalDay &&
+                !isSandwich &&
                 startIdx > firstOperatingIdx &&
                 endIdx == sorted.lastIndex &&
                 (liveRide?.status == RideStatus.CLOSED || liveRide?.status == RideStatus.CLOSED_TODAY) &&
@@ -726,19 +840,23 @@ fun computeAvailabilitySummary(
         hasOngoingTail = intervals.any { it.isOngoing },
     )
 
-    val trend = computeWaitTrend(operatingWithWait, liveRide, nowLocalTime)
+    val trend = if (isHistoricalDay) null else computeWaitTrend(operatingWithWait, liveRide, nowLocalTime)
 
-    val currentStopNotice = resolveCurrentStopNotice(
-        sorted = sorted,
-        firstOperatingIdx = firstOperatingIdx,
-        lastOperatingIdx = lastOperatingIdx,
-        intervalMinutes = safeInterval,
-        liveRide = liveRide,
-        trackerEntry = trackerEntry,
-        todayDate = todayDate,
-        parkTimeZoneId = parkTimeZoneId,
-        nowLocalTime = nowLocalTime,
-    )
+    val currentStopNotice = if (isHistoricalDay) {
+        null
+    } else {
+        resolveCurrentStopNotice(
+            sorted = sorted,
+            firstOperatingIdx = firstOperatingIdx,
+            lastOperatingIdx = lastOperatingIdx,
+            intervalMinutes = safeInterval,
+            liveRide = liveRide,
+            trackerEntry = trackerEntry,
+            todayDate = todayDate,
+            parkTimeZoneId = parkTimeZoneId,
+            nowLocalTime = nowLocalTime,
+        )
+    }
 
     return RideAvailabilitySummary(
         samples = sorted,
@@ -1643,6 +1761,56 @@ fun parseStatusTrackerDocument(raw: Map<String, Any>): Map<String, RideStatusTra
         )
     }
     return result
+}
+
+private val ISO_DATE_REGEX = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
+fun parseStatusTrackerAvailableDates(raw: Map<String, Any>): List<String> {
+    val rawList = raw["availableDates"] as? List<*> ?: return emptyList()
+    return rawList.asSequence()
+        .filterIsInstance<String>()
+        .map { it.trim() }
+        .filter { ISO_DATE_REGEX.matches(it) }
+        .distinct()
+        .sorted()
+        .toList()
+}
+
+/**
+ * Resuelve la lista ordenada ascendente de fechas pasadas (`< todayDate`) consultables para una atracción:
+ * - En los últimos 30 días: únicamente jornadas donde esta atracción operó (`h30` con `operatingMinutes > 0`).
+ * - Más allá de 30 días (hasta 366 días): jornadas registradas del parque (`availableDates`), permitiendo
+ *   consultar meses anteriores sin lecturas extra en Firestore.
+ */
+fun resolveAvailablePastDates(
+    trackerEntry: RideStatusTrackerEntry?,
+    parkAvailableDates: List<String>,
+    todayDate: String,
+): List<String> {
+    if (!ISO_DATE_REGEX.matches(todayDate)) return emptyList()
+    val todayEpoch = parseIsoDateToEpochDay(todayDate) ?: return emptyList()
+    val result = sortedSetOf<String>()
+
+    trackerEntry?.recent30d?.forEach { (dKey, entry) ->
+        if (!ISO_DATE_REGEX.matches(dKey) || dKey >= todayDate) return@forEach
+        if (entry.operatingMinutes <= 0) return@forEach
+        val dEpoch = parseIsoDateToEpochDay(dKey) ?: return@forEach
+        val age = todayEpoch - dEpoch
+        if (age in 1L..366L) {
+            result.add(dKey)
+        }
+    }
+
+    parkAvailableDates.forEach { dKey ->
+        if (!ISO_DATE_REGEX.matches(dKey) || dKey >= todayDate) return@forEach
+        val dEpoch = parseIsoDateToEpochDay(dKey) ?: return@forEach
+        val age = todayEpoch - dEpoch
+        if (age in 31L..366L) {
+            result.add(dKey)
+        }
+    }
+
+    return result.toList()
 }
 
 @Suppress("UNCHECKED_CAST")
